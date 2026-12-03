@@ -10,6 +10,8 @@
   --signal: #d7263d;      /* the "on air" lamp: the slot that is winning */
   --signal-ink: #ffffff;
   --signal-soft: #fbe4e7;
+  --custom: #ffe08a;      /* a start time other than the usual 19:00 and 20:00 */
+  --custom-ink: #3a2a00;
   --display: "Bricolage Grotesque", "Arial Narrow", system-ui, sans-serif;
   --body: "Atkinson Hyperlegible", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
@@ -25,6 +27,8 @@
     --signal: #ff5a6e;
     --signal-ink: #2a0810;
     --signal-soft: #3c1d2b;
+    --custom: #f2c14e;
+    --custom-ink: #1d1500;
   }
 }
 
@@ -147,7 +151,24 @@ main { flex: 1; padding-bottom: 28px; }
 .send .note { margin: 0 0 0 4px; flex: 1 1 220px; font-size: 0.95rem; }
 .send .note:empty { display: none; }
 /* Cloudflare's human check. Invisible unless Cloudflare asks for a click. */
-.human { margin-top: 12px; }
+.human { margin-top: 8px; }
+.human-note { margin: 10px 0 0; font-weight: 700; }
+.human-note:empty { display: none; }
+.human-note.bad { color: var(--signal); }
+/* Start times other than 19:00 and 20:00 stand out wherever results are shown. */
+mark.custom-time {
+  background: var(--custom);
+  color: var(--custom-ink);
+  border-radius: 5px;
+  padding: 0 0.3em;
+  font-weight: 700;
+}
+/* "Can't make this week", the card after Sunday */
+.away-card .picks { display: grid; }
+.chip.away { white-space: normal; line-height: 1.2; padding-block: 8px; }
+.away-card.on { box-shadow: inset 0 0 0 2px var(--pick); }
+.results .away-list { margin-top: 12px; color: var(--ink); }
+.people .what.away { font-style: italic; }
 .human:empty { display: none; }
 .verdict .note { margin: 12px 0 0; font-size: 0.95rem; }
 .verdict .note.bad { color: var(--signal); font-weight: 700; }
@@ -213,7 +234,7 @@ main { flex: 1; padding-bottom: 28px; }
 }
 /* Wide screens: the week becomes seven columns, read left to right like a calendar. */
 @media (min-width: 980px) {
-  .week { grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: start; }
+  .week { grid-template-columns: repeat(8, minmax(0, 1fr)); align-items: start; } /* 7 days + "Can't make this week" */
   .day { grid-template-columns: minmax(0, 1fr); padding: 14px 12px; }
   .picks { flex-direction: column; flex-wrap: nowrap; }
   .chip { flex: 0 0 auto; width: 100%; }

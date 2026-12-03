@@ -19,3 +19,7 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 13 | Human check with Cloudflare Turnstile (free) on submitting, changing and removing answers | done | v0.5.0; owner request 2026-11-23; keys in Netlify as `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` |
 | 14 | Timeout after 3 wrong passwords | done | v0.5.0; owner request 2026-11-23; 15 minutes per connection (hashed IP) |
 | 15 | Human check on creating a poll too | done | v0.6.0; owner agreed 2026-11-23; no password needed for creating |
+| 16 | Human check must not break the journey: buttons wait while the box is up, a failure asks again, tests for the journeys | done | v0.7.0; owner request 2026-12-04 after a user report |
+| 17 | "Can't make this week" option next to Sunday | done | v0.7.0; owner request 2026-12-04 |
+| 18 | Highlight start times other than 19:00 and 20:00 in the results | done | v0.7.0; owner request 2026-12-04 |
+| 19 | Sign in with Google, on top of the password | open | owner request 2026-12-04; waiting for the owner's choices (what signing in should do, who may sign in) |

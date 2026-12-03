@@ -186,7 +186,15 @@ function apply(data, body, today, newId) {
     const name = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
     if (!name) throw new Refusal(400, "Add a name first.");
     if (name.length > 40) throw new Refusal(400, "Keep the name under 40 characters.");
+    // Either some evenings, or "can't make this week" (away), never both and never neither.
+    const away = body.away === true;
     const slots = cleanSlots(body.slots, poll.weekStart);
+    if (away && Object.keys(slots).length) {
+      throw new Refusal(400, "Choose evenings or “Can't make this week”, not both.");
+    }
+    if (!away && !Object.keys(slots).length) {
+      throw new Refusal(400, "Pick at least one evening, or choose “Can't make this week”.");
+    }
 
     // Reuse the existing answer when the id matches, or when someone with the same
     // name already answered (so a cleared browser cache does not create a duplicate).
@@ -204,7 +212,7 @@ function apply(data, body, today, newId) {
       }
       id = newId();
     }
-    poll.responses[id] = { id, name, slots, updatedAt: new Date().toISOString() };
+    poll.responses[id] = { id, name, slots, ...(away ? { away: true } : {}), updatedAt: new Date().toISOString() };
     return { id };
   }
 

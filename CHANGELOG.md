@@ -1,5 +1,23 @@
 # Changelog
 
+## v0.7.0 - 2026-12-04
+
+Minor: a smoother human check, "Can't make this week", and highlighted custom times.
+
+### Added
+- "Can't make this week": a card next to Sunday. Ticking it clears the evenings picked; picking an evening clears it. It shows in the results ("Can't make this week: …") and in the answers.
+- Start times other than 19:00 and 20:00 are highlighted in the headline, the results and the answers.
+- Browser tests for the human-check journeys: the happy path, a box while filling in, a box after clicking, a failed check, one that keeps failing, and a blocked widget.
+
+### Changed
+- When Cloudflare shows its "Verify you are human" box, the buttons wait: a line next to the box says to tick it. A failed check shows the box again. If you had already clicked, your answer goes through as soon as you tick, with no second click.
+- After a successful submit, no new check starts in the background, so no box pops up under a finished answer. A new check starts only when the next action needs one.
+- If the check never loads (a blocker, a bad connection), submitting explains why after 20 seconds and keeps the answer typed so far.
+- An answer now needs at least one evening or "Can't make this week".
+
+### Fixed
+- A visitor could submit and then see nothing happen while the human check waited unnoticed.
+
 ## v0.6.0 - 2026-11-23
 
 Minor: creating a poll needs the human check too.

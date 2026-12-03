@@ -6,6 +6,13 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-04
+
+- **The human check has explicit states in the page** (`human.state` in `public/app.js`: off, loading, ready, interactive, failed, used). While Cloudflare's box is up or has just failed, Submit and "Create poll" are disabled and `#humanNote` (just above the widget) says what to do. A failure shows the box again (up to 3 times, then "reload"). A click made while waiting goes through as soon as the box is ticked. After a request the token is "used", and a new check starts only when the screen needs one (an open form, a Create button, or a Remove click), never right after a successful submit. If the widget never loads, the page gives up after 20 seconds (`HUMAN_WAIT_MS`; tests shorten it with `window.__humanWaitMs`) and keeps the answer. Reason: a user submitted and saw nothing while the check waited unnoticed; owner request.
+- **Human-check journeys are tested with a stand-in widget** (`fakeWidget` in `test/browser.test.mjs`, `window.__humanPlan` = pass, interactive or fail per check), also in CI, because Cloudflare's real test keys cannot show a box or fail on cue. The main walkthrough still uses the real test keys in CI. Reason: owner asked for tests of these journeys.
+- **"Can't make this week" is an answer of its own** (`away: true`, no slots) on a card right after Sunday. An answer needs at least one evening or away, never both (the server refuses the rest). Older answers with no evenings show as "Can't make this week". The desktop grid has 8 columns (7 days and this card). Reason: owner request.
+- **Start times other than 19:00 and 20:00 are highlighted** (`mark.custom-time`, amber, `--custom`) in the headline, the results and the answers. Reason: owner request.
+
 ## 2026-11-23
 
 - **Creating a poll needs the human check too, but no password and no timeout check** (`checkHuman` in `src/poll-core.mjs`; `PROTECTED` and `NEEDS_PASSWORD`). The widget lives in one place outside the answer form, `#human` right after it, so it sits under "Create poll" when there is no poll yet (the form is hidden then) and under the form's buttons otherwise; a refused create shows its message under the Create button. Reason: owner request (plan item 15); bots could otherwise create empty polls.
@@ -44,4 +51,4 @@ Newest decisions first. Each entry: date, decision, reason.
 - **Two answers cannot share a name;** submitting under an existing name updates that answer. Reason: a cleared browser cache should not create duplicates.
 - **All data is one rolling JSON document,** `polls.json`, in the Netlify Blobs store `podcast-poll`. A week is deleted once its Sunday has passed; next week's poll becomes this week's on Monday. Saves are conditional (etag) and retried. Reason: the owner wanted a flat file, and Netlify cannot write to disk.
 - **Layout of the code:** `public/` is the whole front end with no build step or framework; `src/poll-core.mjs` holds every poll rule and has no Netlify imports; `netlify/functions/poll.mjs` is a thin wrapper around it; `dev-server.mjs` runs the same core locally. Reason: the rules can be tested without Netlify (`node test/core.test.mjs`).
-- **Responsive layout:** stacked day rows on a phone, two columns on a tablet, seven on a wide screen. Reason: owner brief.
+- **Responsive layout:** stacked day rows on a phone, two columns on a tablet, seven on a wide screen (eight since v0.7.0, with "Can't make this week"). Reason: owner brief.

@@ -28,6 +28,7 @@
   let editingId = null;              // id of the answer in the form (null = a new one)
   let mode = "edit";                 // "edit" = choosing, "done" = submitted and locked
   let editingOther = false;          // true while changing someone else's answer
+  let away = false;                  // "Can't make this week" ticked in the form
   let busy = false;
   let note = { text: "", bad: false };
 
@@ -66,14 +67,23 @@
     return el;
   }
 
+  // A start time, highlighted when it is not one of the usual ones (19:00, 20:00).
+  const timeNode = (t) => PRESETS.includes(t)
+    ? t
+    : h("mark", { class: "custom-time", title: "Not one of the usual start times" }, t);
+  const awayOf = (r) => !!r.away || !Object.keys(r.slots || {}).length;
+
   // ---------- draft <-> saved answer ----------
   function emptyDraft() {
+    away = false;
     const d = {};
     for (const day of days()) d[day] = { "19:00": false, "20:00": false, other: false, otherTime: "21:00" };
     return d;
   }
   function draftFrom(response) {
     const d = emptyDraft();
+    // Older answers with no evenings meant the same as "Can't make this week".
+    away = !!response.away || !Object.keys(response.slots || {}).length;
     for (const [day, times] of Object.entries(response.slots || {})) {
       if (!d[day]) continue;
       for (const t of times) {
@@ -113,62 +123,157 @@
   }
 
   // ---------- the human check (Cloudflare Turnstile) ----------
-  // Creating a poll and every vote or removal carry a fresh token from the widget; the server confirms it
-  // with Cloudflare. A token works once, so the widget is reset after each request.
-  const human = { id: null, token: "", waiters: [] };
+  // Creating a poll, and every vote or removal, carries a token from Cloudflare's widget;
+  // the server confirms it with Cloudflare. The widget sits under the form (or under
+  // "Create poll") and is invisible unless Cloudflare wants a click. Its states:
+  //   off          no site key: the server will say the check is not set up
+  //   loading      the check is running (or the script is still loading)
+  //   ready        a token is waiting to be sent
+  //   interactive  Cloudflare shows a box: Submit waits until it is ticked
+  //   failed       the check failed: the box is shown again
+  //   used         the token went with a request. A new one is fetched only when the next
+  //                action needs it, so no box pops up after a successful submit.
+  const human = { id: null, token: "", state: "loading", waiters: [], failures: 0, waiting: false };
+  const HUMAN_WAIT_MS = Number(window.__humanWaitMs) || 20000; // give up if the check has not even started (tests shorten it)
+  const MAX_FAILURES = 3;
 
   function setupHuman() {
-    if (human.id !== null || !server || !server.siteKey || !window.turnstile) return;
+    if (!server) return;
+    if (!server.siteKey) {
+      human.state = "off";
+      return;
+    }
+    if (human.id !== null || !window.turnstile) return;
     human.id = window.turnstile.render("#human", {
       sitekey: server.siteKey,
       appearance: "interaction-only", // shows a box only if Cloudflare wants a click
       theme: "auto",
+      retry: "never",                // failures are handled below, so the box comes back predictably
       callback: (token) => {
         human.token = token;
-        human.waiters.splice(0).forEach((done) => done(token));
+        human.failures = 0;
+        setHuman("ready");
+        human.waiters.splice(0).forEach((w) => w.done(token));
       },
-      "expired-callback": () => { human.token = ""; },
-      "error-callback": () => { human.token = ""; },
+      "before-interactive-callback": () => {
+        setHuman("interactive");
+        if (human.waiting) $("human").scrollIntoView({ block: "center", behavior: "smooth" });
+      },
+      "after-interactive-callback": () => setHuman("loading"),
+      "expired-callback": () => { human.token = ""; setHuman("loading"); }, // refreshes by itself
+      "timeout-callback": () => humanFailed(),
+      "error-callback": () => { humanFailed(); return true; },
     });
   }
-  window.onTurnstileLoad = setupHuman;
+  window.onTurnstileLoad = () => { setupHuman(); render(); };
 
-  function humanToken() {
-    if (human.token) return Promise.resolve(human.token);
-    if (server && !server.siteKey) return Promise.resolve(""); // not set up: the server says so
-    return new Promise((resolve, reject) => {
-      const done = (token) => { clearTimeout(timer); resolve(token); };
-      const timer = setTimeout(() => {
-        human.waiters = human.waiters.filter((w) => w !== done);
-        reject(new Error("The human check is not finished. If a box appeared under the button, tick it; otherwise reload the page."));
-      }, 15000);
-      human.waiters.push(done);
-    });
+  function setHuman(state) {
+    human.state = state;
+    showHuman();
   }
 
-  function resetHuman() {
+  // A failed or timed-out check: say so and show the box again (a few times, then give up).
+  function humanFailed() {
     human.token = "";
-    if (human.id !== null && window.turnstile) window.turnstile.reset(human.id);
+    human.failures++;
+    setHuman("failed");
+    if (human.failures > MAX_FAILURES) {
+      human.waiters.splice(0).forEach((w) => w.fail(new Error("The human check keeps failing. Reload the page and try again.")));
+      return;
+    }
+    setTimeout(() => {
+      if (human.state !== "failed" || !window.turnstile) return;
+      setHuman("loading");
+      window.turnstile.reset(human.id);
+    }, 1200);
   }
 
-  // Creating, voting and removing: wait for the human check, send, then get a fresh token.
+  // Start a new check after a used token, but only when the screen needs one: an open
+  // answer form or a "Create poll" button. A finished answer leaves the widget alone.
+  function freshenHuman(force) {
+    if (human.state !== "used" || human.id === null || !window.turnstile) return;
+    if (!force && poll() && mode === "done") return;
+    human.state = "loading";
+    window.turnstile.reset(human.id);
+  }
+
+  // The line next to the widget, and the buttons that must wait for it.
+  function showHuman() {
+    const creating = server && !poll();
+    const after = creating ? "create the poll" : "submit";
+    const texts = {
+      interactive: human.waiting
+        ? "Tick the box below to confirm you are human. Your request goes through straight after."
+        : `Tick the box below to confirm you are human, then ${after}.`,
+      failed: human.failures > MAX_FAILURES
+        ? "The human check keeps failing. Reload the page and try again."
+        : "The human check did not pass. It will ask again below.",
+      loading: human.waiting ? "Confirming you are human…" : "",
+    };
+    const text = texts[human.state] || "";
+    $("humanNote").textContent = text;
+    $("humanNote").classList.toggle("bad", human.state === "failed");
+    if (server) {
+      renderBar();
+      if (creating) renderVerdict(tally());
+    }
+  }
+  // While Cloudflare shows its box (or just failed), the form cannot be submitted.
+  const humanBlocks = () => human.state === "interactive" || human.state === "failed";
+
+  // Resolves with a token, waiting for the check (and the visitor's tick) if needed.
+  function humanToken() {
+    if (human.state === "off") return Promise.resolve(""); // not set up: the server says so
+    if (human.state === "ready" && human.token) return Promise.resolve(human.token);
+    freshenHuman(true);
+    return new Promise((resolve, reject) => {
+      let timer;
+      const w = {
+        done: (token) => { clearTimeout(timer); resolve(token); },
+        fail: (err) => { clearTimeout(timer); human.waiters = human.waiters.filter((x) => x !== w); reject(err); },
+      };
+      // Only give up if nothing is happening; never while the visitor is dealing with the box.
+      const arm = () => {
+        timer = setTimeout(() => {
+          if (humanBlocks()) return arm();
+          w.fail(new Error(window.turnstile
+            ? "The human check did not finish. Try again in a moment."
+            : "The human check did not load. Check your connection or turn off content blockers for this page, then try again."));
+        }, HUMAN_WAIT_MS);
+      };
+      arm();
+      human.waiters.push(w);
+    });
+  }
+
+  // Creating, voting and removing: wait for the human check, send, and mark the token used.
   async function protectedAct(body, after) {
     if (busy) return;
     busy = true;
-    note = { text: "Checking that you are human…", bad: false };
+    human.waiting = true;
+    note = { text: "", bad: false };
     render();
+    showHuman();
     let token;
     try {
       token = await humanToken();
     } catch (err) {
       busy = false;
+      human.waiting = false;
       note = { text: err.message, bad: true };
       render();
+      showHuman();
       return;
     }
+    human.waiting = false;
     busy = false;
+    if (token) {
+      human.token = "";
+      human.state = "used";
+    }
     await act({ ...body, human: token }, after);
-    resetHuman();
+    freshenHuman(false);
+    showHuman();
   }
 
   // ---------- talking to the server ----------
@@ -265,7 +370,8 @@
       box.replaceChildren(
         h("h1", {}, `No poll for ${which === "this" ? "this" : "next"} week yet`),
         h("p", {}, `Create one and everyone with this link can mark the evenings they can record, Monday to Sunday, ${range}.`),
-        h("button", { type: "button", class: "btn primary", disabled: busy, onclick: () => protectedAct({ action: "create", week: which }, loadForm) }, busy ? "Creating…" : `Create poll for ${range}`),
+        h("button", { type: "button", class: "btn primary", disabled: busy || humanBlocks(), onclick: () => protectedAct({ action: "create", week: which }, loadForm) },
+          busy ? (human.waiting ? "Checking…" : "Creating…") : `Create poll for ${range}`),
         // The answer form (and its message line) is hidden until a poll exists, so say it here.
         note.text ? h("p", { class: "note" + (note.bad ? " bad" : ""), role: "status" }, note.text) : null
       );
@@ -280,12 +386,12 @@
       );
       return;
     }
-    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => `${fmt(day, { weekday: "long" })} ${time}`);
+    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => [`${fmt(day, { weekday: "long" })} `, timeNode(time)]);
     const more = t.leaders.length - names.length;
-    const headline = names.join(" or ") + (more > 0 ? ` or ${more} more` : "");
+    const headline = names.flatMap((n, i) => (i ? [" or ", ...n] : n)).concat(more > 0 ? [` or ${more} more`] : []);
     const count = `${t.top} of ${t.total} ${t.total === 1 ? "person" : "people"}`;
     box.replaceChildren(
-      h("h1", {}, h("span", { class: "lamp", "aria-hidden": "true" }), headline),
+      h("h1", {}, h("span", { class: "lamp", "aria-hidden": "true" }), ...headline),
       h("p", {}, t.leaders.length > 1 ? `Tied, with ${count} free for each.` : `${count} can make it.`)
     );
   }
@@ -304,6 +410,7 @@
         const off = locked || past;
         const toggle = (key) => () => {
           pick[key] = !pick[key];
+          if (pick[key]) away = false; // picking an evening undoes "Can't make this week"
           renderWeek(tally());
         };
         return h("article", { class: "day" + (past ? " past" : "") + (day === server.today ? " today" : "") },
@@ -316,7 +423,19 @@
             h("div", { class: "other" },
               h("button", { type: "button", class: "chip", "aria-pressed": String(pick.other), disabled: off, onclick: toggle("other") }, pick.other ? "Other, at" : "Other time"),
               pick.other && clock(pick, off))));
-      })
+      }),
+      // After Sunday: the whole week is off. Ticking it clears the evenings picked above.
+      h("article", { class: "day away-card" + (away ? " on" : "") },
+        h("p", { class: "date" }, h("b", {}, "Whole week"), h("span", {}, rangeLabel(weekStart()))),
+        h("div", { class: "picks" },
+          h("button", {
+            type: "button", class: "chip away", "aria-pressed": String(away), disabled: locked,
+            onclick: () => {
+              away = !away;
+              if (away) draft = Object.fromEntries(Object.entries(draft).map(([d, p]) => [d, { ...p, "19:00": false, "20:00": false, other: false }]));
+              renderWeek(tally());
+            },
+          }, "Can't make this week")))
     );
   }
 
@@ -348,6 +467,7 @@
       return;
     }
     const people = (n) => `${n} ${n === 1 ? "person" : "people"}`;
+    const awayNames = Object.values(poll().responses).filter(awayOf).map((r) => r.name).sort((a, b) => a.localeCompare(b));
     box.replaceChildren(
       h("h2", {}, "Results so far"),
       t.ranked.length
@@ -356,21 +476,23 @@
             return h("li", { class: lead ? "lead" : "" },
               h("span", { class: "n", "aria-label": people(row.who.length) }, String(row.who.length)),
               h("span", { class: "slot" },
-                `${fmt(row.day, { weekday: "long", day: "numeric", month: "short" })}, ${row.t}`,
+                `${fmt(row.day, { weekday: "long", day: "numeric", month: "short" })}, `, timeNode(row.t),
                 lead ? h("em", {}, t.leaders.length > 1 ? "Tied for the lead" : "Leading") : null),
               h("span", { class: "who" }, row.who.join(", ")));
           }))
-        : h("p", {}, "Nobody has picked an evening yet.")
+        : h("p", {}, "Nobody has picked an evening yet."),
+      awayNames.length ? h("p", { class: "away-list" }, h("b", {}, "Can't make this week: "), awayNames.join(", ")) : null
     );
   }
 
   // One line per option, so an answer reads top to bottom.
   function options(r) {
+    if (awayOf(r)) return [["Can't make this week"]];
     const lines = [];
     for (const day of Object.keys(r.slots).sort()) {
-      for (const time of r.slots[day]) lines.push(`${fmt(day, { weekday: "short", day: "numeric", month: "short" })}, ${time}`);
+      for (const time of r.slots[day]) lines.push([`${fmt(day, { weekday: "short", day: "numeric", month: "short" })}, `, timeNode(time)]);
     }
-    return lines.length ? lines : ["Can't make any evening"];
+    return lines;
   }
 
   function renderPeople() {
@@ -386,7 +508,7 @@
       h("ul", {}, ...list.map((r) =>
         h("li", { class: mode === "edit" && editingId === r.id ? "editing" : "" },
           h("span", { class: "who" }, r.name, r.id === mineId() ? h("small", {}, " (you)") : null),
-          h("ul", { class: "what" }, ...options(r).map((line) => h("li", {}, line))),
+          h("ul", { class: "what" + (awayOf(r) ? " away" : "") }, ...options(r).map((line) => h("li", {}, ...line))),
           h("span", { class: "acts" },
             h("button", { type: "button", disabled: busy, "aria-label": `Edit ${r.name}'s answer`, onclick: () => startEdit(r) }, "Edit"),
             h("button", { type: "button", disabled: busy, "aria-label": `Remove ${r.name}'s answer`, onclick: () => removeAnswer(r) }, "Remove")))))
@@ -413,13 +535,18 @@
     // The password stays usable after submitting: removing an answer needs it too.
     $("password").disabled = busy;
     $("reveal").disabled = busy;
-    $("submit").disabled = busy;
-    $("submit").textContent = busy ? "Saving…" : done ? "Change my answer" : current ? "Save changes" : "Submit my answer";
+    // While Cloudflare's box is up (or just failed), Submit waits for it. "Change my answer"
+    // needs no check, so it never waits.
+    $("submit").disabled = busy || (!done && humanBlocks());
+    $("submit").textContent = busy
+      ? (human.waiting ? "Checking…" : "Saving…")
+      : done ? "Change my answer" : current ? "Save changes" : "Submit my answer";
     $("cancel").hidden = done || !current;
   }
 
   function render() {
     setupHuman();
+    freshenHuman(false);
     const t = tally();
     renderWeeks();
     renderVerdict(t);
@@ -504,11 +631,17 @@
       $("name").focus();
       return;
     }
+    const slots = slotsFromDraft();
+    if (!away && !Object.keys(slots).length) {
+      note = { text: "Pick at least one evening, or choose “Can't make this week”.", bad: true };
+      renderBar();
+      return;
+    }
     const password = $("password").value;
     if (!password) return askForPassword("Enter the password to submit your answer.");
     const forOther = editingOther;
     const week = weekStart();
-    protectedAct({ action: "vote", weekStart: week, id: editingId, name, password, slots: slotsFromDraft() }, (json) => {
+    protectedAct({ action: "vote", weekStart: week, id: editingId, name, password, slots, ...(away ? { away: true } : {}) }, (json) => {
       if (!forOther) {
         cache.set("name", name);
         cache.set("mine", { ...cache.get("mine", {}), [week]: json.id });

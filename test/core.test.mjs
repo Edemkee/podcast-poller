@@ -71,23 +71,23 @@ assert.equal(Object.keys(r.json.polls["2026-11-09"].responses).length, 1);
 assert.deepEqual(r.json.polls["2026-11-09"].responses[id].slots, { "2026-11-11": ["19:00"] });
 ok("editing replaces the answer");
 
-r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "edem", slots: {} }, tue);
+r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "edem", away: true, slots: {} }, tue);
 assert.equal(r.json.id, id);
 assert.equal(Object.keys(r.json.polls["2026-11-09"].responses).length, 1);
 ok("same name without an id updates instead of duplicating");
 
 r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "Anna", slots: { "2026-11-11": ["19:00"] } }, tue);
 const anna = r.json.id;
-r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", id: anna, name: "Edem", slots: {} }, tue);
+r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", id: anna, name: "Edem", away: true, slots: {} }, tue);
 assert.equal(r.status, 409);
 ok("renaming onto another person's name is refused");
 
 for (const [bad, why] of [
-  [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "", slots: {} }, "empty name"],
+  [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "", away: true, slots: {} }, "empty name"],
   [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "X", slots: { "2026-11-16": ["19:00"] } }, "day outside week"],
   [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "X", slots: { "2026-11-12": ["25:00"] } }, "bad time"],
   [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "X", slots: { "2026-11-12": "19:00" } }, "times not a list"],
-  [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "X".repeat(41), slots: {} }, "long name"],
+  [{ action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "X".repeat(41), away: true, slots: {} }, "long name"],
   [{ action: "create", human: HUMAN, week: "2027" }, "bad week"],
   [{ action: "nope", weekStart: "2026-11-09" }, "unknown action"],
   [null, "no body"],
@@ -95,7 +95,7 @@ for (const [bad, why] of [
   r = await handle(s, "POST", bad, tue);
   assert.equal(r.status, 400, why);
 }
-r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-02", name: "X", slots: {} }, tue);
+r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-02", name: "X", away: true, slots: {} }, tue);
 assert.equal(r.status, 404);
 assert.equal((await handle(s, "DELETE", null, tue)).status, 405);
 ok("bad input refused with clear statuses");
@@ -103,11 +103,11 @@ ok("bad input refused with clear statuses");
 // password on submit
 const before = structuredClone(s.peek());
 for (const [given, why] of [[undefined, "no password"], ["", "empty password"], ["test-only-passwor", "wrong password"], [PW.toUpperCase(), "wrong case"], [42, "not a string"]]) {
-  r = await handle(s, "POST", { action: "vote", password: given, human: HUMAN, weekStart: "2026-11-09", name: "Zed", slots: {} }, { ...tue, attempts: memoryStore() });
+  r = await handle(s, "POST", { action: "vote", password: given, human: HUMAN, weekStart: "2026-11-09", name: "Zed", away: true, slots: {} }, { ...tue, attempts: memoryStore() });
   assert.equal(r.status, 403, why);
   assert.match(r.json.error, /password/i, why);
 }
-r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "Zed", slots: {} }, { ...tue, password: undefined });
+r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09", name: "Zed", away: true, slots: {} }, { ...tue, password: undefined });
 assert.equal(r.status, 403, "server without a password refuses every answer");
 assert.match(r.json.error, /not been set up/);
 assert.deepEqual(s.peek(), before, "nothing was saved by a refused answer");
@@ -124,11 +124,32 @@ r = await handle(s, "POST", { action: "remove", password: PW, human: HUMAN, week
 assert.equal(Object.keys(r.json.polls["2026-11-09"].responses).length, 1);
 ok("removing an answer needs the password too");
 
+// "can't make this week": an answer with no evenings, said out loud
+{
+  const opts = { ...tue, attempts: memoryStore() };
+  const base = { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-09" };
+  r = await handle(s, "POST", { ...base, name: "Away", away: true, slots: {} }, opts);
+  assert.equal(r.status, 200);
+  const away = r.json.polls["2026-11-09"].responses[r.json.id];
+  assert.equal(away.away, true);
+  assert.deepEqual(away.slots, {});
+  r = await handle(s, "POST", { ...base, name: "Away", slots: { "2026-11-12": ["19:00"] } }, opts);
+  assert.equal(r.status, 200);
+  assert.equal(r.json.polls["2026-11-09"].responses[r.json.id].away, undefined, "picking an evening drops away");
+  r = await handle(s, "POST", { ...base, name: "Both", away: true, slots: { "2026-11-12": ["19:00"] } }, opts);
+  assert.equal(r.status, 400); assert.match(r.json.error, /not both/);
+  r = await handle(s, "POST", { ...base, name: "Neither", slots: {} }, opts);
+  assert.equal(r.status, 400); assert.match(r.json.error, /at least one evening/);
+  r = await handle(s, "POST", { ...base, name: "Neither", away: "yes", slots: {} }, opts);
+  assert.equal(r.status, 400, "away must be exactly true");
+  ok("“can't make this week” is its own answer; evenings and away never mix, and an empty answer is refused");
+}
+
 // the human check (Cloudflare Turnstile) comes before the password
 {
   const opts = { ...tue, attempts: memoryStore() };
   const before = structuredClone(s.peek());
-  const zed = (extra) => ({ action: "vote", password: PW, weekStart: "2026-11-09", name: "Zed", slots: {}, ...extra });
+  const zed = (extra) => ({ action: "vote", password: PW, weekStart: "2026-11-09", name: "Zed", away: true, slots: {}, ...extra });
   for (const token of [undefined, "", "made-up-token"]) {
     r = await handle(s, "POST", zed({ human: token }), opts);
     assert.equal(r.status, 403);
@@ -153,7 +174,7 @@ ok("removing an answer needs the password too");
 {
   const attempts = memoryStore();
   const when = (iso, client = "198.51.100.1") => ({ ...at(iso), attempts, client });
-  const vote = (password, name = "Lock") => ({ action: "vote", password, human: HUMAN, weekStart: "2026-11-09", name, slots: {} });
+  const vote = (password, name = "Lock") => ({ action: "vote", password, human: HUMAN, weekStart: "2026-11-09", name, away: true, slots: {} });
   assert.equal(MAX_TRIES, 3);
   r = await handle(s, "POST", vote("nope"), when("2026-11-10T12:00:00Z"));
   assert.equal(r.status, 403); assert.match(r.json.error, /2 tries left/);
@@ -217,7 +238,7 @@ s.failTimes(2);
 r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-16", name: "Bea", slots: { "2026-11-18": ["20:00"] } }, tue);
 assert.equal(r.status, 200);
 s.failTimes(99);
-r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-16", name: "Cili", slots: {} }, tue);
+r = await handle(s, "POST", { action: "vote", password: PW, human: HUMAN, weekStart: "2026-11-16", name: "Cili", away: true, slots: {} }, tue);
 assert.equal(r.status, 409);
 s.failTimes(0);
 ok("retries on a clashing save, gives up cleanly");

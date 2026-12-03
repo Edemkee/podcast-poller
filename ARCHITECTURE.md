@@ -52,7 +52,7 @@ flowchart LR
 - `GET`: returns `{ today, weeks: { this, next }, polls, siteKey }` (`siteKey` is Turnstile's public site key).
 - `POST` with JSON `{ action, … }`; the answer is the same shape as GET, plus `id` after a vote:
   - `create` `{ week: "this" | "next", human }`: creates the poll if missing. Human check only, no password.
-  - `vote` `{ weekStart, id?, name, slots: { "YYYY-MM-DD": ["HH:MM", …] }, password, human }`: saves or updates an answer.
+  - `vote` `{ weekStart, id?, name, slots: { "YYYY-MM-DD": ["HH:MM", …] }, away?, password, human }`: saves or updates an answer. Either some slots or `away: true` ("Can't make this week"), never both or neither.
   - `remove` `{ weekStart, id, password, human }`: removes an answer.
   - `human` is the Turnstile token. Creates pass the human check first (`403`, or `503` if Cloudflare did not answer). Votes and removals pass the full gate: timeout (`429`), human check (`403`, or `503` if Cloudflare did not answer), password (`403`, or `429` on the third wrong one in a row).
 - Errors: `400` bad input, `403` missing or wrong password, failed human check, or either not configured, `404` poll gone, `405` other methods, `409` repeated save clash, `429` timed out after wrong passwords, `503` storage or Cloudflare did not answer.
@@ -63,7 +63,8 @@ One document, `polls.json`:
 
 ```json
 { "polls": { "2026-11-23": { "weekStart": "2026-11-23", "createdAt": "…",
-  "responses": { "<uuid>": { "id": "<uuid>", "name": "Ana", "slots": { "2026-11-25": ["19:00"] }, "updatedAt": "…" } } } } }
+  "responses": { "<uuid>": { "id": "<uuid>", "name": "Ana", "slots": { "2026-11-25": ["19:00"] }, "updatedAt": "…" },
+                 "<uuid>": { "id": "<uuid>", "name": "Ben", "slots": {}, "away": true, "updatedAt": "…" } } } } }
 ```
 
 A second document, `attempts.json`, holds the wrong-password counts: `{ "clients": { "<hash of IP>": { "fails": 2, "last": "…", "until": "…" } } }`. Entries are tidied away once their count has lapsed and any timeout is over.
@@ -84,3 +85,4 @@ Weeks whose Sunday has passed are removed, and the document saved, the next time
 - v0.4.1: browser walkthrough in CI; `DATA_FILE` for the local server.
 - v0.5.0: Cloudflare Turnstile human check (`src/turnstile.mjs`); the gate in the core; `attempts.json` for the wrong-password timeout.
 - v0.6.0: the human check also guards `create`; the widget's container moved outside the answer form.
+- v0.7.0: the page's human-check states and `#humanNote`; `away` answers.
