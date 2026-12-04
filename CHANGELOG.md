@@ -2,18 +2,27 @@
 
 ## v0.7.0 - 2026-12-04
 
-Minor: a smoother human check, "Can't make this week", and highlighted custom times.
+Minor: sign in with Google, one answer per person, a smoother human check, "Can't make this week", and highlighted custom times.
 
 ### Added
+- Sign in with Google (Google's own button, checked by the site's server; no Netlify sign-in, so the site can move to another host). Together with the poll's password it opens a session for as long as the browser is open (at most 12 hours). Without both, the server sends nothing about the poll.
+- One answer per person per week, tied to their Google account. Everyone can change or remove only their own answer; owners (`POLL_OWNER_KEYS`) can change or remove anyone's.
+- "Clear my answers for this week".
+- New settings: `GOOGLE_CLIENT_ID`, `SESSION_SECRET` (secret) and `POLL_OWNER_KEYS`.
 - "Can't make this week": a card next to Sunday. Ticking it clears the evenings picked; picking an evening clears it. It shows in the results ("Can't make this week: …") and in the answers.
 - Start times other than 19:00 and 20:00 are highlighted in the headline, the results and the answers.
 - Browser tests for the human-check journeys: the happy path, a box while filling in, a box after clicking, a failed check, one that keeps failing, and a blocked widget.
 
 ### Changed
+- The password is typed once, when signing in, instead of with every answer. Three wrong passwords still mean a 15-minute wait.
+- The name shown with an answer is the Google account's name. Only that name is used: the email address and everything else Google sends are ignored. With each answer the server keeps only the name and a one-way account key; there is no list of users.
 - When Cloudflare shows its "Verify you are human" box, the buttons wait: a line next to the box says to tick it. A failed check shows the box again. If you had already clicked, your answer goes through as soon as you tick, with no second click.
 - After a successful submit, no new check starts in the background, so no box pops up under a finished answer. A new check starts only when the next action needs one.
 - If the check never loads (a blocker, a bad connection), submitting explains why after 20 seconds and keeps the answer typed so far.
 - An answer now needs at least one evening or "Can't make this week".
+
+### Removed
+- The name box and the per-answer password box. The browser no longer keeps the name or "which answer is mine".
 
 ### Fixed
 - A visitor could submit and then see nothing happen while the human check waited unnoticed.

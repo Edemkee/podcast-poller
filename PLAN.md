@@ -14,7 +14,7 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 8 | Keep the browser walkthrough (phone, tablet, desktop) in the repository as an automated test | done | v0.4.1; `test/browser.test.mjs`, run by CI |
 | 9 | CI: run the tests on every pull request | done | v0.4.0; also checks the version rule |
 | 10 | FEATURES.md and ARCHITECTURE.md | done | v0.4.1; owner asked for them 2026-11-23 |
-| 11 | Limit who can edit or remove other people's answers | done | v0.4.0: saving, changing and removing all need the shared password; anyone who has it can still change anyone's answer |
+| 11 | Limit who can edit or remove other people's answers | done | v0.4.0 with the password; since v0.7.0 by Google account: your own only, owners all |
 | 12 | Password needed to submit an answer, field right of the name, masked with a Show button | done | v0.3.0; owner request 2026-11-23; password set in Netlify as `POLL_PASSWORD` |
 | 13 | Human check with Cloudflare Turnstile (free) on submitting, changing and removing answers | done | v0.5.0; owner request 2026-11-23; keys in Netlify as `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` |
 | 14 | Timeout after 3 wrong passwords | done | v0.5.0; owner request 2026-11-23; 15 minutes per connection (hashed IP) |
@@ -22,4 +22,5 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 16 | Human check must not break the journey: buttons wait while the box is up, a failure asks again, tests for the journeys | done | v0.7.0; owner request 2026-12-04 after a user report |
 | 17 | "Can't make this week" option next to Sunday | done | v0.7.0; owner request 2026-12-04 |
 | 18 | Highlight start times other than 19:00 and 20:00 in the results | done | v0.7.0; owner request 2026-12-04 |
-| 19 | Sign in with Google, on top of the password | open | owner request 2026-12-04; waiting for the owner's choices (what signing in should do, who may sign in) |
+| 19 | Sign in with Google, on top of the password | done | v0.7.0; owner request 2026-12-04: Google's own button, required, anyone may sign in but sees nothing without the password, only the name used, no user data kept, owner can change anything, others only their own |
+| 20 | "Clear my answers for this week" button | done | v0.7.0; owner request 2026-12-04 |

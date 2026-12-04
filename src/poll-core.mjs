@@ -1,7 +1,10 @@
 // All poll rules live here so the same code runs on Netlify and in the local dev server.
 // The whole dataset is ONE JSON document: { polls: { "<monday ISO date>": poll } }.
 // Polls for weeks that have ended are dropped every time the file is read.
+// Nothing is shown or changed without a session: signing in with Google AND the poll's
+// password (see src/session.mjs and src/google.mjs).
 import { createHash, timingSafeEqual } from "node:crypto";
+import { accountKey, clearedCookie, readSession, sessionCookie } from "./session.mjs";
 
 export const DEFAULT_TZ = "Europe/Budapest";
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -30,34 +33,31 @@ class Refusal extends Error {
   }
 }
 
-// Saving (new or changed) or removing an answer needs the shared password. The password itself is never in the
-// repository: the server reads it from the POLL_PASSWORD environment variable.
+// Signing in needs the shared password. The password itself is never in the repository:
+// the server reads it from the POLL_PASSWORD environment variable.
 function checkPassword(given, expected) {
-  if (typeof expected !== "string" || !expected) {
-    throw new Refusal(403, "Answers are switched off: the site's password has not been set up yet.");
-  }
-  if (typeof given !== "string" || !given) throw new Refusal(403, "Enter the password first.");
+  if (typeof given !== "string" || !given) throw new Refusal(403, "Enter the poll's password first.");
   // Compare fixed-length digests so the check takes the same time whatever was typed.
   const digest = (s) => createHash("sha256").update(s, "utf8").digest();
   if (!timingSafeEqual(digest(given), digest(expected))) {
-    throw new Refusal(403, "Wrong password. Nothing was changed.");
+    throw new Refusal(403, "Wrong password.");
   }
 }
 
-// ---------- the gate in front of creating polls and saving or removing answers ----------
-// Creating a poll needs only the human check (2). Every vote or removal passes all three
-// checks before anything is read or saved:
+// ---------- the gates ----------
+// Signing in passes four checks, in this order, before a session cookie is handed out:
 //   1. the visitor is not timed out (MAX_TRIES wrong passwords in a row lock them out
 //      for LOCK_MINUTES; the count is kept per connection, under a hash of its IP address),
 //   2. Cloudflare Turnstile confirms a human (opts.verifyHuman, see src/turnstile.mjs),
-//   3. the password is right.
+//   3. Google confirms the sign-in (opts.verifyGoogle, see src/google.mjs),
+//   4. the password is right.
 // Only a wrong password counts towards the timeout. A right one clears the count.
+// With a session, creating a poll and saving or removing an answer need the human check too.
 export const MAX_TRIES = 3;
 export const LOCK_MINUTES = 15;
 const FORGET_MINUTES = 60; // wrong passwords further apart than this do not add up
 
 const PROTECTED = new Set(["create", "vote", "remove"]);
-const NEEDS_PASSWORD = new Set(["vote", "remove"]);
 const clientKey = (ip) => createHash("sha256").update("podcast-poll:" + (ip || "unknown")).digest("hex").slice(0, 24);
 const ms = (iso) => (iso ? Date.parse(iso) || 0 : 0);
 const minutes = (n) => `${n} ${n === 1 ? "minute" : "minutes"}`;
@@ -81,17 +81,15 @@ async function updateAttempts(store, nowMs, change) {
 async function checkHuman(body, opts) {
   const human = opts.verifyHuman ? await opts.verifyHuman(body.human, opts.client) : { ok: false, reason: "not-configured" };
   if (!human.ok) {
-    const what = body.action === "create" ? "Polls" : "Answers";
-    if (human.reason === "not-configured") throw new Refusal(403, `${what} are switched off: the human check has not been set up yet.`);
+    if (human.reason === "not-configured") throw new Refusal(403, "The poll is switched off: the human check has not been set up yet.");
     if (human.reason === "unreachable") throw new Refusal(503, "Could not reach the human check. Try again in a moment.");
     throw new Refusal(403, "Could not confirm you are human. Wait for the human check under the button to finish, then try again.");
   }
 }
 
-async function gate(body, opts, nowMs) {
-  if (!NEEDS_PASSWORD.has(body.action)) return checkHuman(body, opts);
+async function signIn(body, opts, nowMs) {
   const attempts = opts.attempts;
-  if (!attempts) throw new Error("poll-core: opts.attempts store is required for votes and removals");
+  if (!attempts) throw new Error("poll-core: opts.attempts store is required for signing in");
   const key = clientKey(opts.client);
 
   // 1. Timed out?
@@ -105,11 +103,20 @@ async function gate(body, opts, nowMs) {
   // 2. Human?
   await checkHuman(body, opts);
 
-  // 3. Password?
+  // 3. Google?
+  const google = opts.verifyGoogle ? await opts.verifyGoogle(body.credential) : { ok: false, reason: "not-configured" };
+  if (!google.ok) {
+    if (google.reason === "unreachable") throw new Refusal(503, "Could not reach Google to check the sign-in. Try again in a moment.");
+    if (google.reason === "expired") throw new Refusal(401, "The Google sign-in has expired. Sign in with Google again.");
+    if (google.reason === "missing") throw new Refusal(401, "Sign in with Google first.");
+    throw new Refusal(401, "Google did not confirm the sign-in. Sign in with Google again.");
+  }
+
+  // 4. Password?
   try {
     checkPassword(body.password, opts.password);
   } catch (err) {
-    if (!(err instanceof Refusal) || /not been set up/.test(err.message)) throw err;
+    if (!(err instanceof Refusal)) throw err;
     let fails = 0;
     await updateAttempts(attempts, nowMs, (clients) => {
       const prev = clients[key];
@@ -125,6 +132,9 @@ async function gate(body, opts, nowMs) {
     throw new Refusal(403, `${err.message} ${tries(MAX_TRIES - fails)} left before a ${LOCK_MINUTES}-minute wait.`);
   }
   if (rec && rec.fails) await updateAttempts(attempts, nowMs, (clients) => delete clients[key]);
+
+  const me = { key: accountKey(google.sub, opts.sessionSecret), name: google.name };
+  return sessionCookie(me, { secret: opts.sessionSecret, password: opts.password, nowMs });
 }
 
 function normalise(raw) {
@@ -165,7 +175,7 @@ function cleanSlots(slots, weekStart) {
   return out;
 }
 
-function apply(data, body, today, newId) {
+function apply(data, body, today, newId, me, isOwner) {
   if (!body || typeof body !== "object") throw new Refusal(400, "Nothing was sent.");
   const thisWeek = mondayOf(today);
 
@@ -183,9 +193,6 @@ function apply(data, body, today, newId) {
   if (!poll) throw new Refusal(404, "That poll no longer exists. Reload the page.");
 
   if (body.action === "vote") {
-    const name = typeof body.name === "string" ? body.name.trim().replace(/\s+/g, " ") : "";
-    if (!name) throw new Refusal(400, "Add a name first.");
-    if (name.length > 40) throw new Refusal(400, "Keep the name under 40 characters.");
     // Either some evenings, or "can't make this week" (away), never both and never neither.
     const away = body.away === true;
     const slots = cleanSlots(body.slots, poll.weekStart);
@@ -196,27 +203,30 @@ function apply(data, body, today, newId) {
       throw new Refusal(400, "Pick at least one evening, or choose “Can't make this week”.");
     }
 
-    // Reuse the existing answer when the id matches, or when someone with the same
-    // name already answered (so a cleared browser cache does not create a duplicate).
-    let id = typeof body.id === "string" && poll.responses[body.id] ? body.id : null;
-    const sameName = Object.values(poll.responses).find(
-      (r) => r.name.toLowerCase() === name.toLowerCase() && r.id !== id
-    );
-    if (sameName) {
-      if (id) throw new Refusal(409, `Someone else already answered as ${sameName.name}.`);
-      id = sameName.id;
+    // Change the answer named by id (your own, or anyone's for the owner), else your own
+    // answer for this week, else start a new one. One answer per account per week.
+    let target = typeof body.id === "string" ? poll.responses[body.id] || null : null;
+    if (target && target.owner !== me.key && !isOwner) {
+      throw new Refusal(403, "You can only change your own answer.");
     }
-    if (!id) {
-      if (Object.keys(poll.responses).length >= 50) {
-        throw new Refusal(400, "This poll already has 50 answers.");
-      }
-      id = newId();
+    if (!target) target = Object.values(poll.responses).find((r) => r.owner === me.key) || null;
+    if (!target) {
+      if (Object.keys(poll.responses).length >= 50) throw new Refusal(400, "This poll already has 50 answers.");
+      const id = newId();
+      target = poll.responses[id] = { id, name: me.name, owner: me.key };
     }
-    poll.responses[id] = { id, name, slots, ...(away ? { away: true } : {}), updatedAt: new Date().toISOString() };
-    return { id };
+    if (target.owner === me.key) target.name = me.name; // your current Google name
+    target.slots = slots;
+    if (away) target.away = true;
+    else delete target.away;
+    target.updatedAt = new Date().toISOString();
+    return { id: target.id };
   }
 
   if (body.action === "remove") {
+    const target = typeof body.id === "string" ? poll.responses[body.id] : null;
+    if (!target) return {}; // already gone
+    if (target.owner !== me.key && !isOwner) throw new Refusal(403, "You can only remove your own answer.");
     delete poll.responses[body.id];
     return {};
   }
@@ -228,19 +238,69 @@ function apply(data, body, today, newId) {
  * store: { read(): Promise<{data, etag}>, write(data, etag): Promise<boolean> }
  * write must return false when the file changed since read (so we retry on the fresh copy).
  */
+// What a signed-in visitor gets back: the polls without the account keys, with each answer
+// marked as theirs or not and whether they may change it.
+function view(data, me, isOwner) {
+  const polls = {};
+  for (const [week, p] of Object.entries(data.polls)) {
+    const responses = {};
+    for (const r of Object.values(p.responses || {})) {
+      const mine = !!r.owner && r.owner === me.key;
+      responses[r.id] = {
+        id: r.id, name: r.name, slots: r.slots || {}, ...(r.away ? { away: true } : {}),
+        updatedAt: r.updatedAt, mine, editable: mine || isOwner,
+      };
+    }
+    polls[week] = { weekStart: p.weekStart, createdAt: p.createdAt, responses };
+  }
+  return polls;
+}
+
+const refused = (err) => {
+  if (err instanceof Refusal) return { status: err.status, json: { error: err.message } };
+  throw err;
+};
+
+// opts: tz, now, newId, password, sessionSecret, googleClientId, siteKey, owners (account
+// keys), cookie (the request's Cookie header), client (IP), contentType, verifyHuman,
+// verifyGoogle, attempts (store). Returns { status, json, setCookie? }.
 export async function handle(store, method, body, opts = {}) {
   if (method !== "GET" && method !== "POST") {
     return { status: 405, json: { error: "Use GET or POST." } };
   }
+  // Only JSON is accepted, which other websites cannot send without the browser asking first.
+  if (method === "POST" && !/^application\/json\b/i.test(opts.contentType || "")) {
+    return { status: 415, json: { error: "Send JSON." } };
+  }
+  const nowMs = (opts.now || new Date()).getTime();
   const today = todayIn(opts.tz || DEFAULT_TZ, opts.now);
   const newId = opts.newId || (() => crypto.randomUUID());
+  const action = method === "POST" && body && typeof body === "object" ? body.action : null;
+  const signin = { clientId: opts.googleClientId || null, siteKey: opts.siteKey || null };
 
-  if (method === "POST" && body && typeof body === "object" && PROTECTED.has(body.action)) {
+  if (action === "signout") return { status: 200, json: { ok: true }, setCookie: clearedCookie() };
+  if (!opts.password || !opts.sessionSecret || !opts.googleClientId) {
+    return { status: 403, json: { error: "The poll is switched off: its sign-in has not been set up yet.", signin } };
+  }
+  if (action === "signin") {
     try {
-      await gate(body, opts, (opts.now || new Date()).getTime());
+      return { status: 200, json: { ok: true }, setCookie: await signIn(body, opts, nowMs) };
     } catch (err) {
-      if (err instanceof Refusal) return { status: err.status, json: { error: err.message } };
-      throw err;
+      return refused(err);
+    }
+  }
+
+  const me = readSession(opts.cookie, { secret: opts.sessionSecret, password: opts.password, nowMs });
+  if (!me) {
+    return { status: 401, json: { error: "Sign in with Google and enter the poll's password to see the poll.", signin } };
+  }
+  const isOwner = Array.isArray(opts.owners) && opts.owners.includes(me.key);
+
+  if (action && PROTECTED.has(action)) {
+    try {
+      await checkHuman(body, opts);
+    } catch (err) {
+      return refused(err);
     }
   }
 
@@ -252,11 +312,10 @@ export async function handle(store, method, body, opts = {}) {
 
     if (method === "POST") {
       try {
-        extra = apply(data, body, today, newId);
+        extra = apply(data, body, today, newId, me, isOwner);
         changed = true;
       } catch (err) {
-        if (err instanceof Refusal) return { status: err.status, json: { error: err.message } };
-        throw err;
+        return refused(err);
       }
     }
 
@@ -267,7 +326,8 @@ export async function handle(store, method, body, opts = {}) {
         json: {
           today,
           weeks: { this: thisWeek, next: addDays(thisWeek, 7) },
-          polls: data.polls,
+          polls: view(data, me, isOwner),
+          me: { name: me.name, owner: isOwner, key: me.key },
           siteKey: opts.siteKey || null, // Cloudflare Turnstile's public site key for the page
           ...extra,
         },

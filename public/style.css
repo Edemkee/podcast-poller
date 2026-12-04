@@ -1,3 +1,6 @@
+/* Anything hidden stays hidden, whatever its display rule says. */
+[hidden] { display: none !important; }
+
 :root {
   color-scheme: light dark;
   --paper: #e9edf4;
@@ -319,3 +322,34 @@ mark.custom-time {
 @media (prefers-reduced-motion: no-preference) {
   .chip, .weeks button { transition: background-color 0.12s, border-color 0.12s; }
 }
+
+/* ---------- signing in ---------- */
+.gate { max-width: 560px; padding-top: 8px; }
+.gate h1 { font-family: var(--display); font-size: clamp(2rem, 6vw, 3rem); line-height: 1.05; margin: 0 0 10px; }
+.gate .lede { color: var(--muted); margin: 0 0 18px; }
+.steps { list-style: none; padding: 0; margin: 0 0 16px; display: grid; gap: 18px; counter-reset: step; }
+.steps li { counter-increment: step; display: grid; gap: 8px; }
+.step-label { font-weight: 700; display: flex; gap: 8px; align-items: center; }
+.step-label::before {
+  content: counter(step);
+  display: inline-grid; place-items: center;
+  width: 1.6em; height: 1.6em; border-radius: 50%;
+  background: var(--pick); color: var(--pick-ink); font-size: 0.85rem;
+}
+.gsi { min-height: 44px; }
+.gate .field { max-width: 360px; }
+#gsiNote { margin: 0; color: var(--muted); }
+#gsiNote.done { color: var(--ink); font-weight: 700; }
+#gsiNote:empty { display: none; }
+.gate .send .note.bad { color: var(--signal); font-weight: 700; }
+
+/* ---------- who is signed in ---------- */
+.account { display: flex; align-items: center; gap: 10px; font-size: 0.95rem; }
+.account small { color: var(--muted); }
+.btn.small { min-height: 36px; padding: 0 12px; font-size: 0.9rem; }
+.answer .as { margin: 0 0 12px; color: var(--muted); }
+.answer .as b { color: var(--ink); }
+.foot { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: baseline; }
+.foot .key summary { cursor: pointer; }
+.foot .key p { margin: 6px 0 0; }
+.foot .key code { overflow-wrap: anywhere; }
