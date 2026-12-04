@@ -71,9 +71,9 @@ main { flex: 1; padding-bottom: 28px; }
   gap: 12px;
   padding-top: 16px;
 }
-.brand { margin: 0; font: 700 1.05rem/1 var(--display); letter-spacing: -0.01em; }
-.weeks { display: flex; gap: 4px; padding: 4px; background: var(--surface); border-radius: 999px; }
-.weeks button {
+.brand { margin: 0; font: 700 1.05rem/1 var(--display); letter-spacing: -0.01em; color: inherit; text-decoration: none; margin-right: auto; }
+.weeks, .tabs { display: flex; gap: 4px; padding: 4px; background: var(--surface); border-radius: 999px; }
+.weeks button, .tabs button {
   border: 0;
   background: none;
   border-radius: 999px;
@@ -82,9 +82,9 @@ main { flex: 1; padding-bottom: 28px; }
   line-height: 1.15;
   text-align: left;
 }
-.weeks button small { display: block; color: var(--muted); font-size: 0.8rem; }
-.weeks button[aria-selected="true"] { background: var(--ink); color: var(--paper); }
-.weeks button[aria-selected="true"] small { color: inherit; opacity: 0.75; }
+.weeks button small, .tabs button small { display: block; color: var(--muted); font-size: 0.8rem; }
+.weeks button[aria-selected="true"], .tabs button[aria-selected="true"] { background: var(--ink); color: var(--paper); }
+.weeks button[aria-selected="true"] small, .tabs button[aria-selected="true"] small { color: inherit; opacity: 0.75; }
 
 /* ---------- verdict: the answer the page exists to give ---------- */
 .verdict { padding: 28px 0 22px; }
@@ -115,12 +115,13 @@ main { flex: 1; padding-bottom: 28px; }
   font-weight: 700;
   white-space: nowrap;
 }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; color: inherit; }
+a.btn.primary { color: var(--paper); }
 .btn.primary { background: var(--ink); color: var(--paper); }
 .btn.quiet { border-color: var(--line); font-weight: 400; }
 .btn:disabled { opacity: 0.5; }
 
 /* ---------- the answer form: name above the week, submit below it ---------- */
-.identity { display: flex; flex-wrap: wrap; gap: 10px 12px; margin-bottom: 14px; }
 .field { display: block; flex: 1 1 150px; max-width: 320px; min-width: 0; }
 .field > span, .field > label { display: block; font-weight: 700; margin-bottom: 4px; }
 .field input {
@@ -132,23 +133,6 @@ main { flex: 1; padding-bottom: 28px; }
   padding: 0 12px;
 }
 .field input:disabled { background: none; opacity: 1; -webkit-text-fill-color: var(--ink); }
-.pass-box { position: relative; }
-.pass-box input { padding-right: 68px; }
-.reveal {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  bottom: 5px;
-  min-width: 56px;
-  border: 0;
-  border-radius: 7px;
-  background: none;
-  color: var(--muted);
-  font-size: 0.9rem;
-  font-weight: 700;
-}
-.reveal[aria-pressed="true"] { color: var(--ink); }
-.reveal:disabled { opacity: 0.5; }
 
 .send { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 14px; }
 .send .note { margin: 0 0 0 4px; flex: 1 1 220px; font-size: 0.95rem; }
@@ -353,3 +337,81 @@ mark.custom-time {
 .foot .key summary { cursor: pointer; }
 .foot .key p { margin: 6px 0 0; }
 .foot .key code { overflow-wrap: anywhere; }
+
+/* ---------- v0.8: several polls ---------- */
+.back { font-weight: 700; color: inherit; }
+.small-link { color: inherit; font-size: 0.95rem; }
+.account a { margin-left: 2px; }
+.screen-msg { padding: 28px 0; max-width: 60ch; }
+.screen-msg h1, .home h1, .create h1, .admin h1 { font: 700 clamp(2rem, 5vw, 3rem)/1.05 var(--display); letter-spacing: -0.02em; margin: 0 0 12px; }
+.gate .lede.bad { color: var(--signal); font-weight: 700; }
+.gate .privacy { color: var(--muted); font-size: 0.9rem; max-width: 60ch; margin-top: 22px; }
+.human-box { width: min(100%, 1200px); margin: 0 auto; }
+main > .human-box, .human-box { padding: 0; }
+
+/* the poll list */
+.home { padding-top: 20px; }
+.home-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.filters { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: center; margin: 8px 0 16px; }
+.filters input { min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); padding: 0 12px; flex: 1 1 220px; max-width: 360px; }
+.poll-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.poll-card { display: grid; gap: 2px; padding: 14px 16px; border-radius: 14px; background: var(--surface); color: inherit; text-decoration: none; box-shadow: inset 0 0 0 1px var(--line); }
+.poll-card:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+.poll-name { font: 700 1.2rem/1.2 var(--display); }
+.poll-url, .poll-meta { color: var(--muted); font-size: 0.9rem; overflow-wrap: anywhere; }
+.empty { color: var(--muted); }
+
+/* a poll */
+.poll-title { padding-top: 18px; }
+.poll-title .kicker { margin: 0; color: var(--muted); font-size: 0.9rem; }
+.poll-title .poll-name { margin: 2px 0 10px; font: 700 1.4rem/1.15 var(--display); }
+.rounds { margin-bottom: 4px; width: fit-content; }
+.verdict h1 .lamp.final { background: var(--pick); }
+.verdict .auto { font-size: 0.95rem; }
+.btn.small { min-height: 34px; padding: 0 12px; font-size: 0.9rem; }
+.results li .make-final { margin-left: auto; }
+.results li { flex-wrap: wrap; }
+.final-tag { background: var(--pick); color: var(--pick-ink); }
+.results li.final { box-shadow: inset 0 0 0 2px var(--pick); }
+
+/* the owner's tools, the new-poll form, the admin page */
+.manage:empty { display: none; }
+.manage { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); }
+.manage > h2 { font: 700 1.25rem/1.1 var(--display); margin: 0 0 12px; }
+.panel { background: var(--surface); border-radius: 14px; padding: 16px; margin: 0 0 12px; box-shadow: inset 0 0 0 1px var(--line); max-width: 760px; }
+.panel h3 { margin: 0 0 10px; font-size: 1.05rem; }
+.panel.danger { box-shadow: inset 0 0 0 1px var(--signal); }
+.panel .field, .create .field { max-width: 520px; margin-bottom: 12px; }
+.field input, .field select, .field textarea, .inline input, .inline select, .panel select, .create select {
+  min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--paper); padding: 0 10px; color: var(--ink);
+}
+.field input, .field textarea { width: 100%; }
+.field textarea { padding: 10px; min-height: 96px; resize: vertical; }
+.check { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.check input { width: 20px; height: 20px; }
+.hint { color: var(--muted); font-size: 0.9rem; margin: 4px 0 10px; }
+.hint.bad { color: var(--signal); font-weight: 700; }
+.inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.inline input { flex: 1 1 220px; max-width: 360px; }
+.finalize { margin: 6px 0 12px; }
+.fin-when { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 28px; }
+.members, .users, .roles, .admin-polls { list-style: none; margin: 0; padding: 0; }
+.members li, .roles li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.members small, .users small { color: var(--muted); overflow-wrap: anywhere; }
+.members em, .users em { margin-left: 6px; font-style: normal; font-size: 0.8rem; background: var(--ink); color: var(--paper); border-radius: 999px; padding: 1px 8px; }
+.roles li span { flex: 1 1 160px; }
+.roles li:last-child { border-bottom: 0; }
+.users > li { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.user-head { display: flex; justify-content: space-between; gap: 10px; align-items: flex-start; }
+.admin-polls li { padding: 6px 0; }
+.admin-polls small { color: var(--muted); }
+.create, .admin { padding-top: 20px; max-width: 760px; }
+
+/* the date picker: today to 90 days ahead */
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 44px)); gap: 4px; margin-top: 6px; }
+.calendar .wd { text-align: center; font-size: 0.8rem; color: var(--muted); font-weight: 700; }
+.cal-day { min-height: 44px; border: 1.5px solid var(--line); border-radius: 10px; background: var(--surface); font-weight: 700; display: grid; place-items: center; line-height: 1; padding: 2px; }
+.cal-day small { display: block; font-size: 0.65rem; font-weight: 400; color: var(--muted); }
+.cal-day[aria-pressed="true"] { background: var(--pick); border-color: var(--pick); color: var(--pick-ink); }
+.cal-day[aria-pressed="true"] small { color: inherit; }
+.cal-day.off { border-color: transparent; background: none; color: var(--muted); opacity: 0.4; font-weight: 400; }

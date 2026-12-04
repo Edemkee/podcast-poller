@@ -1,0 +1,38 @@
+// Picks the screen for the address and loads its data.
+import { $ } from "./dom.mjs";
+import { view, signedOut } from "./api.mjs";
+import { problem } from "./chrome.mjs";
+import { signInScreen } from "./signin.mjs";
+import { homeScreen } from "./home.mjs";
+import { pollScreen } from "./poll.mjs";
+import { createScreen } from "./create.mjs";
+import { adminScreen } from "./admin.mjs";
+
+// Older versions kept a name and "which answer is mine" in the browser; nothing is kept there now.
+try {
+  localStorage.removeItem("recnight.name");
+  localStorage.removeItem("recnight.mine");
+} catch {}
+
+const path = location.pathname.replace(/\/+$/, "") || "/";
+
+async function start() {
+  $("humanBox").hidden = true;
+  const invite = /^\/invite\/([\w-]+)$/.exec(path);
+  if (invite) return signInScreen({ invite: invite[1] });
+  const poll = /^\/p\/[^/]+\/([^/]+)$/.exec(path);
+  let params, screen;
+  if (path === "/") [params, screen] = [{}, homeScreen];
+  else if (path === "/new") [params, screen] = [{}, createScreen];
+  else if (path === "/admin") [params, screen] = [{ view: "admin" }, adminScreen];
+  else if (poll) [params, screen] = [{ view: "poll", id: poll[1].split("-").pop() }, pollScreen];
+  else return problem("Nothing here", "This address does not lead to a page.");
+  try {
+    screen(await view(params));
+  } catch (err) {
+    if (signedOut(err)) return signInScreen({ signin: err.json.signin });
+    if (err.status === 404) return problem("Poll not found", "This poll does not exist, or you are not in it. Ask its owner to invite you.");
+    problem("The page did not load", err.message, { href: location.pathname, text: "Try again" });
+  }
+}
+start();

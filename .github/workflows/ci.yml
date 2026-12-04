@@ -29,7 +29,7 @@ jobs:
 
       - name: Front-end and scripts parse
         run: |
-          for f in public/app.js src/*.mjs netlify/functions/*.mjs scripts/*.mjs test/*.mjs dev-server.mjs; do
+          for f in public/js/*.mjs src/*.mjs netlify/functions/*.mjs netlify/lib/*.mjs scripts/*.mjs test/*.mjs dev-server.mjs; do
             node --check "$f"
           done
 

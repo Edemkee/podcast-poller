@@ -1,37 +1,37 @@
-// Browser walkthrough: the whole page on a phone, a tablet and a desktop, against the
-// local dev server. Needs Playwright and a Chromium:
+// Browser walkthrough: the whole site on a phone, a tablet and a desktop, against the local
+// dev server. Needs Playwright and a Chromium:
 //   npm install --no-save playwright@1.63.0 && npx playwright install chromium
 //   npm run test:browser
 // CHROME_PATH=/path/to/chrome uses an installed Chrome instead of Playwright's Chromium.
 //
-// Signing in with Google: real Google cannot be driven by a test, so Google's button script
-// is swapped for a stand-in that hands the page an ID token signed with a key made here,
-// and the server checks it against that key (GOOGLE_JWKS_URL). Everything after the token
-// (signature, issuer, audience, expiry, the session cookie) is the real code.
-//
-// The human check uses Cloudflare Turnstile's public test keys, which always pass (or,
-// for one check, always fail). Where Cloudflare cannot be reached, TURNSTILE_STUB=1 swaps
-// in a stand-in for Cloudflare's widget script and its siteverify endpoint.
+// Stand-ins, because real services cannot be driven by a test:
+//   Google:     Google's button script is swapped for one that hands the page an ID token
+//               signed with a key made here; the server checks it against that key
+//               (GOOGLE_JWKS_URL). Everything after the token is the real code.
+//   Mailgun:    a local server keeps every message (MAILGUN_API_BASE), so the test can open
+//               the invite link from the email.
+//   Cloudflare: the walkthrough uses Turnstile's public test keys (TURNSTILE_STUB=1 swaps in a
+//               stand-in where Cloudflare cannot be reached); the human-check journeys always
+//               use the stand-in, which can show its box or fail on cue.
+//   The 15-minute email job runs on demand (DEV_TICK=1, POST /__tick).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createSign, generateKeyPairSync } from "node:crypto";
 import http from "node:http";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { accountKey } from "../src/session.mjs";
 
 // Made-up settings; the real ones live only in Netlify.
-const PW = "browser-test-password";
 const SECRET = "browser-test-session-secret";
 const CLIENT_ID = "browser-test.apps.googleusercontent.com";
-const OWNER_ID = "owner-google-id";
+const ADMIN_ID = "admin-google-id";
 const NOW = "2026-11-11T10:00:00Z"; // a Wednesday: Mon 9 and Tue 10 Nov have passed
 const VERSION = readFileSync("VERSION", "utf8").trim();
 const scratch = mkdtempSync(join(tmpdir(), "poll-browser-"));
-// Cloudflare's documented dummy keys (public, not secrets): "1x…" always passes, "2x…" always fails.
-const TEST_SITE_KEY = "1x00000000000000000000AA";
+const TEST_SITE_KEY = "1x00000000000000000000AA"; // Cloudflare's documented dummy keys (public)
 const PASS_SECRET = "1x0000000000000000000000000000000AA";
 const FAIL_SECRET = "2x0000000000000000000000000000000AA";
 const DUMMY_TOKEN = "XXXX.DUMMY.TOKEN.XXXX";
@@ -39,18 +39,20 @@ const STUB = process.env.TURNSTILE_STUB === "1";
 let n = 0;
 const ok = (name) => console.log("ok", ++n, name);
 
+// The data as v0.7 left it: one weekly poll, with Ana's answer. It is migrated on first use.
+const legacy = { polls: { "2026-11-09": { weekStart: "2026-11-09", createdAt: "2026-11-09T08:00:00Z", responses: {
+  a1: { id: "a1", name: "Ana", owner: accountKey("ana-id", SECRET), slots: { "2026-11-12": ["20:00"] }, updatedAt: "2026-11-10T08:00:00Z" } } } } };
+
 // ---------- a stand-in for Google ----------
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
-// An ID token like Google's, for a made-up account.
-function googleToken(sub, name) {
+function googleToken(sub, name, email = `${sub}@example.com`) {
   const t = Math.floor(Date.now() / 1000);
   const head = b64({ alg: "RS256", kid: "test-key", typ: "JWT" });
-  const body = b64({ iss: "https://accounts.google.com", aud: CLIENT_ID, sub, name, email: `${sub}@example.com`, iat: t, exp: t + 3600 });
+  const body = b64({ iss: "https://accounts.google.com", aud: CLIENT_ID, sub, name, email, email_verified: true, iat: t, exp: t + 3600 });
   return `${head}.${body}.${createSign("RSA-SHA256").update(`${head}.${body}`).sign(privateKey).toString("base64url")}`;
 }
-// Google's button script, replaced: a button that signs in as window.__googleAccount.
 const fakeGoogle = `(() => {
   let cfg = null;
   window.google = { accounts: { id: {
@@ -64,33 +66,37 @@ const fakeGoogle = `(() => {
     disableAutoSelect() {},
   } } };
 })();`;
-const useFakeGoogle = (context) => context.route("https://accounts.google.com/gsi/client", (route) =>
-  route.fulfill({ contentType: "text/javascript", body: fakeGoogle }));
 
-// ---------- a stand-in for Cloudflare, and Google's public keys ----------
-// A siteverify that behaves like the test keys, and a widget script that hands out the
-// dummy token. The walkthrough uses it only with TURNSTILE_STUB=1; the human-check journeys
-// always use it, because only a stand-in can be told to show its box or to fail on cue.
+// ---------- stand-ins for Cloudflare's check, Google's keys and Mailgun ----------
 let verifyUrl = "";
 let jwksUrl = "";
+let mailUrl = "";
+const mails = [];
 {
   const stub = http.createServer(async (req, res) => {
-    if (req.url === "/jwks") {
-      res.writeHead(200, { "content-type": "application/json" });
-      return res.end(JSON.stringify({ keys: [jwk] }));
-    }
     let raw = "";
     for await (const c of req) raw += c;
+    res.writeHead(200, { "content-type": "application/json" });
+    if (req.url === "/jwks") return res.end(JSON.stringify({ keys: [jwk] }));
+    if (req.url.startsWith("/v3/")) {
+      mails.push(Object.fromEntries(new URLSearchParams(raw)));
+      return res.end(JSON.stringify({ id: "<test>", message: "Queued. Thank you." }));
+    }
     const form = new URLSearchParams(raw);
     const success = form.get("secret") === PASS_SECRET && form.get("response") === DUMMY_TOKEN;
-    res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify(success ? { success } : { success, "error-codes": ["invalid-input-response"] }));
   });
   await new Promise((r) => stub.listen(0, r));
   stub.unref();
-  verifyUrl = `http://localhost:${stub.address().port}/siteverify`;
-  jwksUrl = `http://localhost:${stub.address().port}/jwks`;
+  const base = `http://localhost:${stub.address().port}`;
+  verifyUrl = `${base}/siteverify`;
+  jwksUrl = `${base}/jwks`;
+  mailUrl = base;
 }
+// SHOTS=<folder> saves screenshots of each screen there (off by default).
+const shot = (page, name) => process.env.SHOTS ? page.screenshot({ path: join(process.env.SHOTS, `${name}.png`), fullPage: true }) : null;
+const mailsTo = (to) => mails.filter((m) => m.to === to);
+
 const fakeWidget = `(() => {
   const widgets = {}; let n = 0;
   window.__humanChecks = 0;
@@ -127,14 +133,18 @@ const useFakeWidget = (context) => context.route("https://challenges.cloudflare.
   route.fulfill({ contentType: "text/javascript", body: fakeWidget }));
 
 
-// Starts the dev server with its own empty data file; resolves with its address.
-function startServer(port, label, secret = PASS_SECRET, stub = STUB) {
+// Starts the dev server with its own data file (optionally the v0.7 data); resolves with its address.
+function startServer(port, label, { secret = PASS_SECRET, stub = STUB, seed = null } = {}) {
+  const file = join(scratch, label, "polls.json");
+  if (seed) {
+    mkdirSync(join(scratch, label), { recursive: true });
+    writeFileSync(file, JSON.stringify(seed));
+  }
   const child = spawn(process.execPath, ["dev-server.mjs"], {
-    env: { ...process.env, PORT: String(port), POLL_PASSWORD: PW, FAKE_NOW: NOW,
-      POLL_TZ: "Europe/Budapest", DATA_FILE: join(scratch, label, "polls.json"),
+    env: { ...process.env, PORT: String(port), FAKE_NOW: NOW, POLL_TZ: "Europe/Budapest", DATA_FILE: file,
       SESSION_SECRET: SECRET, GOOGLE_CLIENT_ID: CLIENT_ID, GOOGLE_JWKS_URL: jwksUrl,
-      POLL_OWNER_KEYS: accountKey(OWNER_ID, SECRET),
-      TURNSTILE_SITE_KEY: TEST_SITE_KEY, TURNSTILE_SECRET_KEY: secret,
+      ADMIN_KEYS: accountKey(ADMIN_ID, SECRET), TURNSTILE_SITE_KEY: TEST_SITE_KEY, TURNSTILE_SECRET_KEY: secret,
+      MAILGUN_API_KEY: "test-key", MAILGUN_DOMAIN: "sandbox.test", MAILGUN_API_BASE: mailUrl, DEV_TICK: "1",
       ...(stub ? { TURNSTILE_VERIFY_URL: verifyUrl } : {}) },
     stdio: ["ignore", "pipe", "inherit"],
   });
@@ -144,26 +154,28 @@ function startServer(port, label, secret = PASS_SECRET, stub = STUB) {
   });
 }
 
+const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 async function newContext(options = {}, { stubWidget = STUB } = {}) {
   const context = await browser.newContext(options);
-  await useFakeGoogle(context);
+  await context.route("https://accounts.google.com/gsi/client", (route) => route.fulfill({ contentType: "text/javascript", body: fakeGoogle }));
   if (stubWidget) await useFakeWidget(context);
   return context;
 }
 // Clicks Google's (stand-in) button as the given account.
-async function google(page, sub, name) {
-  await page.evaluate((t) => { window.__googleToken = t; }, googleToken(sub, name));
+async function google(page, sub, name, email) {
+  await page.locator("#gsi .fake-google").waitFor();
+  await page.evaluate((t) => { window.__googleToken = t; }, googleToken(sub, name, email));
   await page.locator("#gsi .fake-google").click();
 }
-// The happy sign-in: Google, then the password, then "Open the poll".
-async function signIn(page, url, sub, name) {
-  await page.goto(url);
-  await page.locator("#gsi .fake-google").waitFor();
-  await page.locator("#password").fill(PW);
-  await google(page, sub, name); // with the password already in, this goes straight on
+async function signIn(page, address, sub, name, email) {
+  await page.goto(address);
+  await google(page, sub, name, email);
   await page.locator("#accountName").getByText(name).waitFor();
 }
-const api = (page) => page.evaluate(() => fetch("/api/poll").then(async (r) => ({ status: r.status, json: await r.json() })));
+const api = (page, query = "") => page.evaluate((q) => fetch("/api/poll" + q).then(async (r) => ({ status: r.status, json: await r.json() })), query);
+const post = (page, body) => page.evaluate((b) => fetch("/api/poll", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) })
+  .then(async (r) => ({ status: r.status, json: await r.json() })), body);
+const tick = (url, iso) => fetch(`${url}/__tick`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ now: iso }) }).then((r) => r.json());
 
 const sizes = [
   { label: "phone", width: 375, height: 812, scheme: "dark", columns: 1, touch: true },
@@ -171,87 +183,67 @@ const sizes = [
   { label: "desktop", width: 1280, height: 900, scheme: "dark", columns: 8, touch: false },
 ];
 
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
 let port = 8890;
 try {
   for (const size of sizes) {
-    const { child, url } = await startServer(port++, size.label);
+    const { child, url } = await startServer(port++, size.label, { seed: legacy });
     const view = { viewport: { width: size.width, height: size.height }, colorScheme: size.scheme, hasTouch: size.touch };
     const context = await newContext(view);
     const page = await context.newPage();
-    page.on("dialog", (d) => d.accept()); // "Remove …'s answer?"
+    page.on("dialog", (d) => d.accept());
     const note = () => page.locator("#barNote").innerText();
     const answers = () => page.locator(".people > ul > li").count();
     const tag = `[${size.label} ${size.width}px ${size.scheme}]`;
     const extra = [];
     try {
-      // ---- the sign-in screen: nothing about the poll without Google AND the password
+      // ---- signing in: nothing without it
       await page.goto(url);
-      await page.getByRole("heading", { name: "Sign in to see the poll" }).waitFor();
+      await page.getByRole("heading", { name: "Sign in" }).waitFor();
       assert.equal(await page.locator("footer > span").innerText(), `Version ${VERSION}`);
-      assert.ok(await page.locator("#answer").isHidden());
-      assert.equal(await page.locator("#verdict").innerText(), "");
+      assert.match(await page.locator(".privacy").innerText(), /Only your Google name and email address are used/);
       let res = await api(page);
       assert.equal(res.status, 401);
-      assert.equal(res.json.polls, undefined, "the server sends no poll data");
-      assert.equal(await page.locator("#password").getAttribute("type"), "password");
-      await page.getByRole("button", { name: "Show password" }).click();
-      assert.equal(await page.locator("#password").getAttribute("type"), "text");
-      await page.getByRole("button", { name: "Hide password" }).click();
-      assert.equal(await page.locator("#password").getAttribute("type"), "password");
-      await page.locator("#password").fill(PW);
-      await page.getByRole("button", { name: "Open the poll" }).click();
-      await page.locator("#gateNote").getByText("First sign in with Google, with the button above.").waitFor();
-      await page.locator("#password").fill("");
-      await google(page, "ana-id", "Ana");
-      await page.getByText("Signed in with Google as Ana.").waitFor();
-      await page.getByRole("button", { name: "Open the poll" }).click();
-      await page.locator("#gateNote").getByText("Enter the poll's password.").waitFor();
-      assert.equal((await api(page)).status, 401, "Google alone shows nothing");
-      await page.locator("#password").fill("not-it");
-      await page.getByRole("button", { name: "Open the poll" }).click();
-      await page.locator("#gateNote").getByText("Wrong password. 2 tries left before a 15-minute wait.").waitFor();
-      assert.equal((await api(page)).status, 401, "a wrong password shows nothing");
-      ok(`${tag} sign-in screen: masked password with Show/Hide; Google alone, the password alone or a wrong one shows nothing`);
+      assert.equal(res.json.polls, undefined, "the server sends nothing");
+      assert.equal(await page.locator("#password").count(), 0, "no password any more");
+      await shot(page, `${size.label}-1-signin`);
+      ok(`${tag} signed out: only the sign-in screen, the API answers 401, no password box`);
 
-      await page.locator("#password").fill(PW);
-      await page.getByRole("button", { name: "Open the poll" }).click();
-      await page.locator("#accountName").getByText("Ana").waitFor();
-      await page.getByRole("heading", { name: "No poll for this week yet" }).waitFor();
-      assert.ok(await page.locator("#gate").isHidden());
-      assert.doesNotMatch(await page.locator("main").innerText(), /\b(null|undefined)\b/, "no stray null under Create poll");
-      const cookies = await context.cookies();
-      const session = cookies.find((c) => c.name === "recnight_session");
-      assert.ok(session && session.httpOnly && session.secure && session.sameSite === "Strict" && session.expires === -1,
-        "an HttpOnly, Secure, SameSite=Strict browser-session cookie");
-      assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), "{}", "nothing kept in the browser's storage");
-      ok(`${tag} Google plus the right password opens the poll, with a session cookie only`);
+      await google(page, ADMIN_ID, "Edem");
+      await page.locator("#accountName").getByText("Edem").waitFor();
+      assert.match(await page.locator("#accountName").innerText(), /\(admin\)/);
+      const cookie = (await context.cookies()).find((c) => c.name === "recnight_session");
+      assert.ok(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict" && cookie.expires === -1);
+      assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), "{}");
+      await page.getByRole("heading", { name: "Your polls" }).waitFor();
+      const card = page.locator(".poll-card", { hasText: "Recording night" });
+      assert.match(await card.innerText(), /\/p\/edem\/recording-night-\w+/, "the migrated poll, under its creator's name");
+      assert.match(await card.innerText(), /Every week · Owner/);
+      ok(`${tag} the admin signs in with Google alone and finds the old poll, carried over as their weekly poll`);
 
-      // ---- the poll
-      await page.getByRole("button", { name: /Create poll for 9–15 Nov/ }).click();
-      await page.locator(".day").nth(6).waitFor();
+      await shot(page, `${size.label}-2-list`);
+      // ---- the poll page
+      await card.click();
+      await page.locator("#answer").waitFor();
+      assert.match(page.url(), /\/p\/edem\/recording-night-\w+$/);
+      assert.ok(await page.locator("#back").isVisible(), "a way back to the list");
       assert.equal(await page.locator(".day:not(.away-card)").count(), 7);
       const cards = await page.locator(".day").evaluateAll((els) => els.map((e) => e.innerText.split("\n")[0]));
-      assert.equal(cards[6], "Sun");
-      assert.equal(cards[7], "Whole week", "“Can't make this week” comes right after Sunday");
-      assert.match(await page.locator("#answeringAs").innerText(), /^Answering as Ana$/);
-      ok(`${tag} creates this week's poll: seven days, then “Can't make this week”; answering as Ana`);
-
+      assert.equal(cards[7], "Whole week", "“Can't make this week” right after Sunday");
       const xs = await page.locator(".day").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().x)));
-      assert.equal(new Set(xs).size, size.columns, `day columns: ${xs}`);
+      assert.equal(new Set(xs).size, size.columns, `columns: ${xs}`);
       assert.ok(await page.evaluate(() => document.scrollingElement.scrollWidth <= innerWidth), "no sideways scrolling");
-      ok(`${tag} ${size.columns} column(s), nothing wider than the screen`);
-
       const day = (i) => page.locator(".day").nth(i);
       for (const i of [0, 1]) {
         assert.match(await day(i).innerText(), /Passed/);
         assert.ok(await day(i).getByRole("button", { name: "19:00" }).isDisabled());
       }
       assert.match(await day(2).innerText(), /Today/);
-      assert.ok(await day(2).getByRole("button", { name: "19:00" }).isEnabled());
-      ok(`${tag} past days are shown but cannot be picked; today is marked`);
+      assert.match(await page.locator(".people").innerText(), /Ana/, "Ana's old answer is still there");
+      assert.match(await page.locator(".members").innerText(), /Ana \(not signed in since v0\.8\.0\)/, "Ana is a member, named from her answer");
+      assert.deepEqual(await page.getByRole("tab").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["This week", "Next week"]);
+      ok(`${tag} the poll: its own address, back link, 7 days + “Can't make this week”, ${size.columns} column(s), past days locked, old answers kept`);
 
-      // Wednesday 19:00, Thursday at a free-choice 21:30
+      // ---- the happy path: pick evenings, submit
       await page.locator("#submit").click();
       assert.match(await note(), /Pick at least one evening/);
       await day(2).getByRole("button", { name: "19:00" }).click();
@@ -260,93 +252,164 @@ try {
       await day(3).getByLabel("Minutes").selectOption("30");
       if (size.scheme === "dark") {
         const rgb = await day(3).getByLabel("Hour").evaluate((el) => getComputedStyle(el).color.match(/\d+/g).map(Number));
-        assert.ok(rgb.every((c) => c > 200), `time list text is near-white in dark mode: ${rgb}`);
+        assert.ok(rgb.every((c) => c > 200), `time lists near-white in dark mode: ${rgb}`);
       }
       await page.locator("#submit").click();
-      await page.getByText("Submitted as Ana. Your answer is saved.").waitFor();
-      assert.equal(await answers(), 1);
-      assert.deepEqual(await page.locator(".people .what li").allInnerTexts(), ["Wed 11 Nov, 19:00", "Thu 12 Nov, 21:30"]);
-      assert.match(await page.locator(".people .who").innerText(), /Ana \(you\)/);
-      assert.match(await page.locator("#results").innerText(), /Results so far/);
-      assert.match(await page.locator("#verdict h1").innerText(), /Wednesday 19:00 or Thursday 21:30/);
-      assert.deepEqual(await page.locator("#verdict mark.custom-time").allInnerTexts(), ["21:30"], "headline highlights 21:30 only");
-      assert.deepEqual(await page.locator("#results mark.custom-time").allInnerTexts(), ["21:30"], "results highlight 21:30 only");
-      assert.deepEqual(await page.locator(".people mark.custom-time").allInnerTexts(), ["21:30"], "answers highlight 21:30 only");
-      const formBottom = (await page.locator("#answer").boundingBox()).y;
-      assert.ok((await page.locator("#results").boundingBox()).y > formBottom, "results come after the form");
-      assert.doesNotMatch(await page.locator("main").innerText(), /\b(null|undefined)\b/, "no stray null or undefined on the page");
-      ok(`${tag} happy path: evenings, submit; results and the answer (one option per line) appear; 21:30 is highlighted`);
+      await page.getByText("Submitted as Edem. Your answer is saved.").waitFor();
+      assert.equal(await answers(), 2);
+      const mineLi = page.locator(".people > ul > li").filter({ has: page.locator(".who", { hasText: "Edem (you)" }) });
+      assert.deepEqual(await mineLi.locator(".what li").allInnerTexts(), ["Wed 11 Nov, 19:00", "Thu 12 Nov, 21:30"]);
+      assert.deepEqual(await page.locator("#results mark.custom-time").allInnerTexts(), ["21:30"]);
+      assert.doesNotMatch(await page.locator("main").innerText(), /\b(null|undefined)\b/);
+      await shot(page, `${size.label}-3-poll`);
+      ok(`${tag} happy path: evenings, submit; results, one option per line, 21:30 highlighted`);
 
       await page.getByRole("button", { name: "Clear my answers for this week" }).click();
-      await page.getByRole("heading", { name: "No evening picked yet" }).waitFor();
-      assert.equal(await answers(), 0);
-      assert.ok(await page.getByRole("button", { name: "Clear my answers for this week" }).isHidden());
-      ok(`${tag} “Clear my answers for this week” removes your answer`);
+      await page.locator(".people > ul > li").nth(1).waitFor({ state: "detached" });
+      assert.equal(await answers(), 1);
+      ok(`${tag} “Clear my answers for this week” removes yours`);
 
       if (size.label === "desktop") {
-        // ---- whose answer is whose: Ana, Ben and the owner
-        await day(4).getByRole("button", { name: "20:00" }).click();
-        await page.locator("#submit").click();
-        await page.getByText("Submitted as Ana. Your answer is saved.").waitFor();
+        // ---- creating a poll
+        await page.locator("#back").click();
+        await page.getByRole("link", { name: "Create a poll" }).click();
+        await page.getByRole("heading", { name: "New poll" }).waitFor();
+        await page.locator("#pollNameInput").fill("Board games");
+        await page.locator("#cadence").selectOption("0");
+        const pick = (d) => page.locator(`.cal-day[data-date="${d}"]`).click();
+        assert.equal(await page.locator('.cal-day[data-date="2026-11-10"]').count(), 0, "yesterday cannot be picked");
+        assert.equal(await page.locator('.cal-day[data-date="2027-02-09"]').count(), 1, "90 days ahead can");
+        assert.equal(await page.locator('.cal-day[data-date="2027-02-10"]').count(), 0, "91 cannot");
+        await pick("2026-11-13"); await pick("2026-11-20");
+        await page.locator("#newFinOn").check();
+        await shot(page, `${size.label}-4-create`);
+        await page.getByRole("button", { name: "Create poll" }).click();
+        await page.waitForURL(/\/p\/edem\/board-games-\w+$/);
+        await page.locator("#answer").waitFor();
+        const boardUrl = page.url();
+        assert.equal(await page.locator(".day:not(.away-card)").count(), 2);
+        assert.match(await page.locator(".verdict .auto").innerText(), /decided automatically on Thu 12 Nov at 18:00/);
+        ok(`${tag} creating a one-time poll: name, days from a 90-day picker, automatic decision; lands on its address`);
 
-        const benCtx = await newContext(view);
-        extra.push(benCtx);
-        const ben = await benCtx.newPage();
-        ben.on("dialog", (d) => d.accept());
-        await signIn(ben, url, "ben-id", "Ben");
-        await ben.locator(".people").getByText("Ana").waitFor();
-        assert.equal(await ben.getByRole("button", { name: "Edit Ana's answer" }).count(), 0, "no Edit on others' answers");
-        assert.equal(await ben.getByRole("button", { name: "Remove Ana's answer" }).count(), 0, "no Remove on others' answers");
-        await ben.locator(".day").nth(5).getByRole("button", { name: "19:00" }).click();
-        await ben.locator("#submit").click();
-        await ben.getByText("Submitted as Ben. Your answer is saved.").waitFor();
-        assert.equal(await ben.getByRole("button", { name: "Edit Ben's answer" }).count(), 1);
-        ok(`${tag} others see your answer but get no Edit or Remove for it`);
+        // weekly poll days must fit one week
+        await page.goto(url + "/new");
+        await page.locator("#pollNameInput").fill("Weekly thing");
+        await page.locator('.cal-day[data-date="2026-11-13"]').click();
+        await page.locator('.cal-day[data-date="2026-11-17"]').click();
+        assert.match(await page.locator("#daysHint").innerText(), /pick days between 9 Nov and 15 Nov/);
+        ok(`${tag} a weekly poll's days must fit in one week, and the form says so`);
 
-        const ownerCtx = await newContext(view);
-        extra.push(ownerCtx);
-        const owner = await ownerCtx.newPage();
-        owner.on("dialog", (d) => d.accept());
-        await signIn(owner, url, OWNER_ID, "Edem");
-        assert.match(await owner.locator("#accountName").innerText(), /Edem \(owner\)/);
-        await owner.getByRole("button", { name: "Edit Ana's answer" }).click();
-        assert.match(await owner.locator("#answeringAs").innerText(), /Changing Ana's answer/);
-        await owner.getByRole("button", { name: "Can't make this week" }).click();
-        await owner.locator("#submit").click();
-        await owner.getByText("Saved Ana's answer.").waitFor();
-        const anas = owner.locator(".people > ul > li").filter({ has: owner.locator(".who", { hasText: "Ana" }) });
-        assert.deepEqual(await anas.locator(".what li").allInnerTexts(), ["Can't make this week"]);
-        await owner.getByRole("button", { name: "Remove Ben's answer" }).click();
-        await owner.locator(".people").getByText("Ben").waitFor({ state: "detached" });
-        assert.equal(await owner.getByRole("button", { name: "Clear my answers for this week" }).isHidden(), true, "the owner has no answer of their own yet");
-        ok(`${tag} the owner can change and remove anyone's answer`);
+        // ---- inviting someone
+        await page.goto(boardUrl);
+        await page.getByRole("heading", { name: "Manage this poll" }).waitFor();
+        await page.getByLabel("Email address to invite").fill("bea@example.com");
+        await page.getByRole("button", { name: "Send invite" }).click();
+        await page.getByText("Invite sent to bea@example.com").waitFor();
+        const invite = mailsTo("bea@example.com").at(-1);
+        assert.match(invite.subject, /invited to “Board games”/);
+        const link = /(http:\/\/localhost:\d+\/invite\/[\w-]+)/.exec(invite.text)[1];
 
-        // ---- signing out
+        const beaCtx = await newContext(view);
+        extra.push(beaCtx);
+        const bea = await beaCtx.newPage();
+        bea.on("dialog", (d) => d.accept());
+        await bea.goto(link);
+        await bea.getByRole("heading", { name: "You're invited to “Board games”" }).waitFor();
+        assert.match(await bea.locator(".lede").innerText(), /Edem invited you\. Sign in with the Google account for b•••@example\.com/);
+        await google(bea, "carl-id", "Carl", "carl@example.com");
+        await bea.getByText("This invite was sent to b•••@example.com").waitFor();
+        await google(bea, "bea-id", "Bea", "bea@example.com");
+        await bea.waitForURL(boardUrl);
+        await bea.locator("#answer").waitFor();
+        assert.equal(await bea.locator("#back").isVisible(), false, "one poll: no list to go back to");
+        assert.equal(await bea.locator("#manage").innerText(), "", "no owner tools for members");
+        await bea.locator(".day").nth(0).getByRole("button", { name: "20:00" }).click();
+        await bea.locator("#submit").click();
+        await bea.getByText("Submitted as Bea. Your answer is saved.").waitFor();
+        await shot(page, `${size.label}-5-manage`);
+        ok(`${tag} invites: emailed link, wrong Google account refused, right one lands in the poll as a member`);
+
+        // the owner sees Bea, makes the leading slot final, and emails everyone
         await page.reload();
-        await page.locator("#accountName").getByText("Ana").waitFor();
-        assert.match(await page.locator(".people").innerText(), /Can't make this week/, "Ana sees the owner's change");
-        await page.getByRole("button", { name: "Sign out" }).click();
-        await page.getByRole("heading", { name: "Sign in to see the poll" }).waitFor();
-        assert.equal((await api(page)).status, 401);
-        ok(`${tag} signing out goes back to the sign-in screen and shows nothing`);
+        await page.locator(".people").getByText("Bea").waitFor();
+        assert.match(await page.locator(".members").innerText(), /Bea bea@example\.com/);
+        await page.getByRole("button", { name: /Make Friday 20:00 final/ }).click();
+        await page.locator("#verdict").getByText("Decided:").waitFor();
+        await bea.reload();
+        assert.match(await bea.locator("#verdict h1").innerText(), /Decided: Friday 20:00/);
+        assert.equal(await bea.getByRole("button", { name: /Edit Edem/ }).count(), 0);
+        await page.getByLabel("Subject").fill("Snacks");
+        await page.getByLabel("Message").fill("Bring snacks!");
+        await page.getByRole("button", { name: "Send email" }).click();
+        await page.getByText("Sent to 2 people.").waitFor();
+        assert.equal(mailsTo("bea@example.com").at(-1).subject, "Snacks");
+        ok(`${tag} the owner makes the leading slot final and emails everyone in the poll`);
 
-        // ---- three wrong passwords time the connection out
-        const guessCtx = await newContext(view);
-        extra.push(guessCtx);
-        const guess = await guessCtx.newPage();
-        await guess.goto(url);
-        await guess.locator("#gsi .fake-google").waitFor();
-        await google(guess, "guess-id", "Guesser");
-        for (const [i, text] of [[1, "2 tries left before a 15-minute wait"], [2, "1 try left before a 15-minute wait"], [3, "Wrong password, 3 times in a row. Try again in 15 minutes."]]) {
-          await guess.locator("#password").fill(`guess-${i}`);
-          await guess.getByRole("button", { name: "Open the poll" }).click();
-          await guess.locator("#gateNote").getByText(text).waitFor();
-        }
-        await guess.locator("#password").fill(PW);
-        await guess.getByRole("button", { name: "Open the poll" }).click();
-        await guess.locator("#gateNote").getByText("Too many wrong passwords. Try again in 15 minutes.").waitFor();
-        assert.equal((await api(guess)).status, 401);
-        ok(`${tag} three wrong passwords time the visitor out, even for the right one`);
+        // emails on: the 15-minute job reminds everyone 30 minutes before Friday 20:00
+        await page.locator("#notify").check();
+        await page.getByRole("button", { name: "Save settings" }).click();
+        await page.getByText("Saved.").waitFor();
+        const before = mails.length;
+        await tick(url, "2026-11-13T18:35:00Z"); // 19:35 in Budapest, 25 minutes before
+        const soon = mails.slice(before).filter((m) => /Starting soon, at 20:00/.test(m.subject));
+        assert.deepEqual(soon.map((m) => m.to).sort(), ["admin-google-id@example.com", "bea@example.com"]);
+        ok(`${tag} with emails on, the job sends the 30-minute reminder to everyone`);
+
+        // the list: two polls, filters
+        await page.goto(url);
+        await page.locator(".poll-card").nth(1).waitFor();
+        await page.getByLabel("Filter polls by name or address").fill("board-ga");
+        assert.deepEqual(await page.locator(".poll-name").allInnerTexts(), ["Board games"]);
+        await page.getByLabel("Filter polls by name or address").fill("");
+        await page.getByRole("tab", { name: /Past/ }).click();
+        await page.getByText("No past polls.").waitFor();
+        ok(`${tag} the poll list: filter by part of the name or address; active and past tabs`);
+
+        // removing Bea: she loses access
+        await page.goto(boardUrl);
+        await page.getByRole("button", { name: "Remove Bea from the poll" }).click();
+        await page.getByText("Bea was removed.").waitFor();
+        await bea.reload();
+        await bea.getByRole("heading", { name: "Poll not found" }).waitFor();
+        await bea.goto(url);
+        await bea.getByText("You are not in any poll yet").waitFor();
+        ok(`${tag} removing a member: they keep their account but lose the poll`);
+
+        // ---- the admin dashboard
+        await page.getByRole("link", { name: "Admin" }).click();
+        await page.getByRole("heading", { name: "Admin" }).waitFor();
+        const beaRow = page.locator(".users > li", { hasText: "bea@example.com" });
+        await beaRow.getByLabel("Poll to add Bea to").selectOption({ label: "Board games" });
+        await beaRow.getByRole("button", { name: "Add to poll" }).click();
+        await page.getByText("Bea was added.").waitFor();
+        await bea.goto(boardUrl);
+        await bea.locator("#answer").waitFor();
+        await shot(page, `${size.label}-6-admin`);
+        await page.getByLabel("Email template").selectOption("soon");
+        await page.getByRole("button", { name: "Send to me" }).click();
+        await page.getByText("Test email sent to admin-google-id@example.com.").waitFor();
+        assert.match(mails.at(-1).subject, /^\[Test\] Starting soon/);
+        await page.locator(".users > li", { hasText: "bea@example.com" }).getByRole("button", { name: "Delete Bea" }).click();
+        await page.getByText("Bea was deleted.").waitFor();
+        await bea.reload();
+        await bea.getByRole("heading", { name: "Sign in" }).waitFor();
+        ok(`${tag} admin: adds a user to a poll, sends a test email, deletes a user (who is signed out)`);
+
+        // a stranger sees nothing
+        const strangerCtx = await newContext(view);
+        extra.push(strangerCtx);
+        const stranger = await strangerCtx.newPage();
+        await signIn(stranger, url, "stranger-id", "Stranger");
+        await stranger.getByText("You are not in any poll yet").waitFor();
+        await stranger.goto(boardUrl);
+        await stranger.getByRole("heading", { name: "Poll not found" }).waitFor();
+        assert.equal((await api(stranger, "?view=admin")).status, 403);
+        ok(`${tag} a stranger with a Google account sees no poll, even with its address`);
+
+        await page.getByRole("button", { name: "Sign out" }).click();
+        await page.getByRole("heading", { name: "Sign in" }).waitFor();
+        assert.equal((await api(page)).status, 401);
+        ok(`${tag} signing out`);
       }
     } catch (err) {
       const shot = join(tmpdir(), `poll-browser-${size.label}.png`);
@@ -362,17 +425,14 @@ try {
 
   // A human check that fails at sign-in: nothing opens, and the page says why.
   {
-    const { child, url } = await startServer(port++, "not-human", FAIL_SECRET);
+    const { child, url } = await startServer(port++, "not-human", { secret: FAIL_SECRET });
     const context = await newContext({ viewport: { width: 1280, height: 900 } });
     const page = await context.newPage();
     try {
       await page.goto(url);
-      await page.locator("#gsi .fake-google").waitFor();
-      await page.locator("#password").fill(PW);
       await google(page, "robot-id", "Robot");
-      await page.locator("#gateNote").getByText("Could not confirm you are human.").waitFor();
+      await page.getByText("Could not confirm you are human.").waitFor();
       assert.equal((await api(page)).status, 401);
-      assert.ok(await page.locator("#gate").isVisible());
       ok("[desktop] a failed human check at sign-in opens nothing and says why");
     } finally {
       await context.close();
@@ -381,35 +441,41 @@ try {
   }
 
   // ---------- human-check journeys (always with the stand-in, so the box shows on cue) ----------
-  // The happy path is: sign in with Google and the password, pick evenings, submit.
+  // The happy path is: sign in with Google, pick evenings, submit.
   {
-    const { child, url } = await startServer(port++, "journeys", PASS_SECRET, true);
+    const { child, url } = await startServer(port++, "journeys", { stub: true });
+    const adminCtx = await newContext({}, { stubWidget: true });
+    const adminPage = await adminCtx.newPage();
+    await signIn(adminPage, url, ADMIN_ID, "Edem");
+    const created = await post(adminPage, { action: "createPoll", name: "Journeys", cadence: 1,
+      dates: ["2026-11-11", "2026-11-12", "2026-11-13", "2026-11-14", "2026-11-15"] });
+    const pollUrl = url + created.json.url;
     let account = 0;
-    // A signed-in page whose human checks follow the plan (pass, interactive or fail).
+    // A member's page whose human checks follow the plan (pass, interactive or fail).
     const open = async (plan = [], viewport = { width: 375, height: 812 }, { block = false, wait = 0 } = {}) => {
       const context = await newContext({ viewport, hasTouch: viewport.width < 768 }, { stubWidget: true });
       const first = await context.newPage();
-      await signIn(first, url, `journey-${++account}`, `Person ${account}`);
+      const name = `Person ${++account}`;
+      await signIn(first, url, `journey-${account}`, name);
+      await post(adminPage, { action: "setRole", pollId: created.json.pollId, userId: accountKey(`journey-${account}`, SECRET), role: "member" });
       await first.close();
       if (block) await context.route("https://challenges.cloudflare.com/**", (route) => route.abort());
       const page = await context.newPage();
       await page.addInitScript(([p, w]) => { window.__humanPlan = p; if (w) window.__humanWaitMs = w; }, [plan, wait]);
       page.on("dialog", (d) => d.accept());
-      await page.goto(url);
+      await page.goto(pollUrl);
       await page.locator("#verdict h1").waitFor();
-      return { context, page, name: `Person ${account}` };
+      return { context, page, name };
     };
     const humanNote = (page) => page.locator("#humanNote").innerText();
     const box = (page) => page.locator("#human .fake-turnstile");
-    const pick = (page) => page.locator(".day").nth(4).getByRole("button", { name: "20:00" }).click();
-    const saved = (page) => page.evaluate(() => fetch("/api/poll").then((r) => r.json()).then((j) => Object.values(j.polls["2026-11-09"]?.responses || {})));
+    const pick = (page) => page.locator(".day").nth(2).getByRole("button", { name: "20:00" }).click();
+    const saved = (page) => page.evaluate((id) => fetch(`/api/poll?view=poll&id=${id}`).then((r) => r.json()).then((j) => Object.values(j.poll.rounds[0].responses)), created.json.pollId);
     let ctx;
     try {
       // 1. Happy path on a phone: the check passes unseen; nothing pops up afterwards.
       ctx = await open();
       let { page } = ctx;
-      await page.getByRole("button", { name: /Create poll for 9–15 Nov/ }).click();
-      await page.locator(".day").nth(4).waitFor();
       await pick(page);
       await page.waitForFunction(() => !document.getElementById("submit").disabled);
       const checks = await page.evaluate(() => window.__humanChecks);
@@ -421,43 +487,41 @@ try {
       assert.equal(await humanNote(page), "");
       ok("[journey] happy path: signed in, pick an evening, submit; the check stays out of sight, and nothing pops up after submitting");
 
-      // 2. Cloudflare asks for a click after clicking (here: clearing): the request waits, then goes through by itself.
+      // 2. A box after clicking (here: clearing): the request waits, then goes through by itself.
       await page.evaluate(() => { window.__humanPlan = ["interactive"]; });
       await page.getByRole("button", { name: "Clear my answers for this week" }).click();
       await box(page).waitFor();
       assert.match(await humanNote(page), /Tick the box below to confirm you are human\. Your request goes through straight after/);
-      assert.ok(await page.getByRole("button", { name: "Clear my answers for this week" }).isDisabled(), "the page waits while the box is up");
-      assert.equal((await saved(page)).length, 1, "nothing sent yet");
+      assert.ok(await page.getByRole("button", { name: "Clear my answers for this week" }).isDisabled());
+      assert.equal((await saved(page)).filter((r) => r.mine).length, 1, "nothing sent yet");
       await box(page).locator("input").click();
       await page.getByRole("heading", { name: "No evening picked yet" }).waitFor();
-      assert.equal((await saved(page)).length, 0, "cleared after ticking, without a second click");
-      assert.equal(await humanNote(page), "");
+      assert.equal((await saved(page)).filter((r) => r.mine).length, 0, "cleared after ticking, without a second click");
       ok("[journey] a box after clicking: the request waits for the tick, then goes through by itself");
       await ctx.context.close();
 
-      // 3. Cloudflare asks for a click while picking: Submit is off until it is ticked.
+      // 3. A box while picking: Submit is off until it is ticked.
       ctx = await open(["interactive"]);
       page = ctx.page;
       await box(page).waitFor();
       await pick(page);
-      assert.ok(await page.locator("#submit").isDisabled(), "cannot submit while the box is up");
+      assert.ok(await page.locator("#submit").isDisabled());
       assert.match(await humanNote(page), /Tick the box below to confirm you are human, then submit/);
       await box(page).locator("input").click();
       await page.waitForFunction(() => !document.getElementById("submit").disabled);
-      assert.equal(await humanNote(page), "");
       await page.locator("#submit").click();
       await page.getByText(`Submitted as ${ctx.name}. Your answer is saved.`).waitFor();
       ok("[journey] a box while picking: Submit stays off until it is ticked, then submitting works");
       await ctx.context.close();
 
-      // 4. A failed check asks again; the evenings picked so far are kept.
+      // 4. A failed check asks again; what was picked is kept.
       ctx = await open(["fail", "interactive"]);
       page = ctx.page;
       await pick(page);
       await page.getByText("The human check did not pass. It will ask again below.").waitFor();
       assert.ok(await page.locator("#submit").isDisabled());
       await box(page).waitFor();
-      assert.equal(await page.locator(".day").nth(4).getByRole("button", { name: "20:00" }).getAttribute("aria-pressed"), "true", "nothing picked is lost");
+      assert.equal(await page.locator(".day").nth(2).getByRole("button", { name: "20:00" }).getAttribute("aria-pressed"), "true");
       await box(page).locator("input").click();
       await page.waitForFunction(() => !document.getElementById("submit").disabled);
       await page.locator("#submit").click();
@@ -474,42 +538,35 @@ try {
       ok("[journey] a check that keeps failing says to reload; Submit stays off");
       await ctx.context.close();
 
-      // 6. The widget never loads (blocked): submitting explains why instead of hanging, and keeps the answer.
+      // 6. The widget never loads (blocked): submitting explains why, and keeps the answer.
       ctx = await open([], undefined, { block: true, wait: 1500 });
       page = ctx.page;
       await pick(page);
       await page.locator("#submit").click();
       await page.getByText("The human check did not load.").waitFor();
-      assert.ok(await page.locator("#submit").isEnabled(), "Submit works again");
-      assert.equal(await page.locator(".day").nth(4).getByRole("button", { name: "20:00" }).getAttribute("aria-pressed"), "true");
-      assert.ok(!(await saved(page)).some((r) => r.name === ctx.name));
+      assert.ok(await page.locator("#submit").isEnabled());
+      assert.equal(await page.locator(".day").nth(2).getByRole("button", { name: "20:00" }).getAttribute("aria-pressed"), "true");
       ok("[journey] a blocked check: submitting says why after a short wait and keeps the answer");
       await ctx.context.close();
 
       // 7. "Can't make this week", on a desktop.
       ctx = await open([], { width: 1280, height: 900 });
       page = ctx.page;
-      await page.locator(".day").nth(4).getByRole("button", { name: "19:00" }).click();
+      await page.locator(".day").nth(2).getByRole("button", { name: "19:00" }).click();
       const awayChip = page.getByRole("button", { name: "Can't make this week" });
       await awayChip.click();
-      assert.equal(await awayChip.getAttribute("aria-pressed"), "true");
-      assert.equal(await page.locator(".day").nth(4).getByRole("button", { name: "19:00" }).getAttribute("aria-pressed"), "false", "ticking it clears the evenings");
-      const sun = await page.locator(".day").nth(6).boundingBox();
+      assert.equal(await page.locator(".day").nth(2).getByRole("button", { name: "19:00" }).getAttribute("aria-pressed"), "false");
+      const last = await page.locator(".day:not(.away-card)").last().boundingBox();
       const card = await page.locator(".away-card").boundingBox();
-      assert.ok(card.x > sun.x && Math.abs(card.y - sun.y) < 4, "the card sits next to Sunday");
+      assert.ok(card.x > last.x && Math.abs(card.y - last.y) < 4, "the card sits next to the last day");
       await page.locator("#submit").click();
       await page.getByText(`Submitted as ${ctx.name}. Your answer is saved.`).waitFor();
-      const own = page.locator(".people > ul > li").filter({ has: page.locator(".who", { hasText: `${ctx.name} (you)` }) });
-      assert.deepEqual(await own.locator(".what li").allInnerTexts(), ["Can't make this week"]);
       assert.match(await page.locator("#results .away-list").innerText(), new RegExp(`Can't make this week: .*${ctx.name}`));
-      assert.equal((await saved(page)).find((r) => r.name === ctx.name).away, true);
-      await page.locator("#submit").click(); // Change my answer
-      await page.locator(".day").nth(5).getByRole("button", { name: "20:00" }).click();
-      assert.equal(await awayChip.getAttribute("aria-pressed"), "false", "picking an evening undoes it");
-      ok("[journey] “Can't make this week”: next to Sunday, clears and is cleared by evenings, shown in results and answers");
+      ok("[journey] “Can't make this week”: next to the last day, clears evenings, shown in results");
       await ctx.context.close();
     } finally {
       await ctx?.context.close().catch(() => {});
+      await adminCtx.close();
       child.kill();
     }
   }

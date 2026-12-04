@@ -1,5 +1,27 @@
 # Changelog
 
+## v0.8.0 - 2026-12-04
+
+Minor: several polls, invites, emails, deciding, and an admin page. Adding people no longer needs a deploy.
+
+### Added
+- Several polls. Admins and poll owners create them: a name, one-time or every 1, 2, 3 or 4 weeks, days from today up to 90 days ahead. Each poll has its own address, `/p/<creator>/<name>-<id>`.
+- "Your polls": the polls you are in, with Active/Past tabs and a filter by name or part of the address; "← All polls" on every poll page. With a single poll (and nothing to create) it opens straight away.
+- Invites by email: a link that works once, for 15 minutes, only for the Google account with the invited address. Owners can remove people (their answers go too).
+- Emails through Mailgun, on or off per poll: the owner's message to everyone; a nudge after 3 days without new answers, once, to those who have not answered; "Decided"; reminders 24 hours and 30 minutes before. A job runs every 15 minutes.
+- "Make final" on a leading evening for owners, and "Undo the decision". Optionally the poll decides itself at a set day and time (each week for repeating polls). Ties go to the earliest evening.
+- Admin page (`/admin`): every user with their polls; add to a poll as member or owner, change the role, remove, delete a user and everything about them, send yourself a test of any email.
+- New settings: `MAILGUN_API_KEY` (secret), `MAILGUN_DOMAIN`, `MAILGUN_REGION`, `MAIL_FROM`, `SITE_URL`, `ADMIN_KEYS` (falls back to `POLL_OWNER_KEYS`).
+
+### Changed
+- The current weekly poll is carried over as "Recording night", repeating every week, owned by the admin, with its answers.
+- The email address from Google is now used (only when Google confirms it), to send this site's emails and check invites. People in no poll are forgotten after 30 days.
+- The front end is split into modules (`public/js/`); every screen has its own address.
+- Owners' actions (creating, inviting, emailing, deciding) no longer need the human check; signing in, answering and removing still do.
+
+### Removed
+- The poll password and the wrong-password timeout (`POLL_PASSWORD` and `attempts.json` are no longer used). Everyone is signed out once, because the session key no longer includes the password.
+
 ## v0.7.0 - 2026-12-04
 
 Minor: sign in with Google, one answer per person, a smoother human check, "Can't make this week", and highlighted custom times.

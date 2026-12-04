@@ -1,0 +1,62 @@
+// Small helpers shared by every screen. Text is always set as text, never as HTML.
+export const PRESETS = ["19:00", "20:00"];
+export const $ = (id) => document.getElementById(id);
+
+export function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v == null) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el && k !== "list" && k !== "form") el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid);
+  return el;
+}
+
+// Replace an element's contents, skipping empty slots (null, false) instead of printing them.
+export const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+
+// ---------- dates ----------
+const asDate = (iso) => new Date(iso + "T00:00:00Z");
+export const addDays = (iso, n) => {
+  const d = asDate(iso);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+};
+export const weekdayOf = (iso) => (asDate(iso).getUTCDay() + 6) % 7; // 0 = Monday
+export const mondayOf = (iso) => addDays(iso, -weekdayOf(iso));
+export const fmt = (iso, opts) => new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", ...opts }).format(asDate(iso));
+export const WEEKDAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+export const rangeLabel = (start, end) => {
+  if (start === end) return fmt(start, { day: "numeric", month: "short" });
+  return start.slice(0, 7) === end.slice(0, 7)
+    ? `${fmt(start, { day: "numeric" })}–${fmt(end, { day: "numeric", month: "short" })}`
+    : `${fmt(start, { day: "numeric", month: "short" })} – ${fmt(end, { day: "numeric", month: "short" })}`;
+};
+export const cadenceLabel = (c) => (!c ? "One time" : c === 1 ? "Every week" : `Every ${c} weeks`);
+
+// A start time, highlighted when it is not one of the usual ones (19:00, 20:00).
+export const timeNode = (t) => (PRESETS.includes(t)
+  ? t
+  : h("mark", { class: "custom-time", title: "Not one of the usual start times" }, t));
+
+// Hour and minute lists instead of the browser's own time field, which shows AM/PM on some
+// devices. This one is 24-hour everywhere.
+export function clock(value, onchange, { disabled = false, label = "" } = {}) {
+  const [hh, mm] = value.split(":");
+  const two = (n) => String(n).padStart(2, "0");
+  const minutes = [...new Set(["00", "15", "30", "45", mm])].sort();
+  let now = [hh, mm];
+  const list = (name, values, current, part) =>
+    h("select", { "aria-label": `${label}${name}`, disabled, onchange: (e) => { now[part] = e.target.value; onchange(now.join(":")); } },
+      ...values.map((v) => h("option", { value: v, selected: v === current }, v)));
+  return h("span", { class: "clock" },
+    list("Hour", Array.from({ length: 24 }, (_, i) => two(i)), hh, 0),
+    h("span", { "aria-hidden": "true" }, ":"),
+    list("Minutes", minutes, mm, 1));
+}
+
+export const note = (text, bad = false) => (text ? h("p", { class: "note" + (bad ? " bad" : ""), role: "status" }, text) : null);
+export const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
