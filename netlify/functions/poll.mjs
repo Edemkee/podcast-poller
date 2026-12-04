@@ -4,6 +4,11 @@
 import { getStore } from "@netlify/blobs";
 import { handle } from "../../src/poll-core.mjs";
 import { turnstileVerifier } from "../../src/turnstile.mjs";
+import { googleVerifier } from "../../src/google.mjs";
+
+// Kept between requests while the function stays warm, so Google's keys are not fetched every time.
+let google = null;
+const ownerKeys = () => (process.env.POLL_OWNER_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean);
 
 // Netlify's storage now and then refuses a call (seen as "401" in the function log).
 // Try each call a few times before giving up. Repeating a conditional save is safe:
@@ -53,18 +58,27 @@ export default async (req, context) => {
   }
 
   // Settings, all Netlify environment variables (see .env.example):
-  // POLL_TZ decides when a week "ends"; POLL_PASSWORD is the password for answers;
-  // TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY are the Cloudflare Turnstile widget's keys.
-  const headers = { "cache-control": "no-store" };
+  // POLL_PASSWORD (the poll's password), SESSION_SECRET (signs sessions), GOOGLE_CLIENT_ID
+  // (the "Sign in with Google" client), POLL_OWNER_KEYS (owners' account keys),
+  // TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY (the human check), POLL_TZ (time zone).
+  const headers = new Headers({ "cache-control": "no-store" });
+  google ||= googleVerifier({ clientId: process.env.GOOGLE_CLIENT_ID });
   try {
-    const { status, json } = await handle(store, req.method, body, {
+    const { status, json, setCookie } = await handle(store, req.method, body, {
       tz: process.env.POLL_TZ,
       password: process.env.POLL_PASSWORD,
+      sessionSecret: process.env.SESSION_SECRET,
+      googleClientId: process.env.GOOGLE_CLIENT_ID,
+      owners: ownerKeys(),
       siteKey: process.env.TURNSTILE_SITE_KEY,
       verifyHuman: turnstileVerifier({ secret: process.env.TURNSTILE_SECRET_KEY }),
+      verifyGoogle: google,
       attempts: document(blobs, "attempts.json"),
       client: (context && context.ip) || req.headers.get("x-nf-client-connection-ip") || "",
+      cookie: req.headers.get("cookie") || "",
+      contentType: req.headers.get("content-type") || "",
     });
+    if (setCookie) headers.append("set-cookie", setCookie);
     return Response.json(json, { status, headers });
   } catch (err) {
     console.error("poll request failed:", err);

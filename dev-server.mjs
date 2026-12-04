@@ -7,6 +7,7 @@ import { dirname, extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
 import { handle } from "./src/poll-core.mjs";
 import { turnstileVerifier, SITEVERIFY } from "./src/turnstile.mjs";
+import { googleVerifier, GOOGLE_JWKS } from "./src/google.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const dataFile = process.env.DATA_FILE || join(root, "data", "polls.json");
@@ -31,6 +32,11 @@ const store = fileStore(dataFile);
 const attempts = fileStore(join(dirname(dataFile), "attempts.json"));
 // Locally, use Cloudflare's test keys (see README). TURNSTILE_VERIFY_URL is only for the
 // browser test's stand-in when Cloudflare cannot be reached.
+// GOOGLE_JWKS_URL is only for the browser test's stand-in for Google's keys.
+const verifyGoogle = googleVerifier({
+  clientId: process.env.GOOGLE_CLIENT_ID,
+  jwksUrl: process.env.GOOGLE_JWKS_URL || GOOGLE_JWKS,
+});
 const verifyHuman = turnstileVerifier({
   secret: process.env.TURNSTILE_SECRET_KEY,
   url: process.env.TURNSTILE_VERIFY_URL || SITEVERIFY,
@@ -47,16 +53,26 @@ http
         body = raw ? JSON.parse(raw) : null;
       } catch {}
       const now = process.env.FAKE_NOW ? new Date(process.env.FAKE_NOW) : undefined;
-      const { status, json } = await handle(store, req.method, body, {
+      const { status, json, setCookie } = await handle(store, req.method, body, {
         tz: process.env.POLL_TZ,
         password: process.env.POLL_PASSWORD,
+        sessionSecret: process.env.SESSION_SECRET,
+        googleClientId: process.env.GOOGLE_CLIENT_ID,
+        owners: (process.env.POLL_OWNER_KEYS || "").split(",").map((k) => k.trim()).filter(Boolean),
         siteKey: process.env.TURNSTILE_SITE_KEY,
         verifyHuman,
+        verifyGoogle,
         attempts,
         client: req.socket.remoteAddress,
+        cookie: req.headers.cookie || "",
+        contentType: req.headers["content-type"] || "",
         now,
       });
-      res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
+      res.writeHead(status, {
+        "content-type": "application/json",
+        "cache-control": "no-store",
+        ...(setCookie ? { "set-cookie": setCookie } : {}),
+      });
       return res.end(JSON.stringify(json));
     }
     const path = normalize(url.pathname === "/" ? "/index.html" : url.pathname);

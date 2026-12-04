@@ -16,7 +16,7 @@ export function checkVersion({ unreleased = false } = {}) {
   const newest = (changelog.match(/^## v([\d.]+)/m) || [])[1];
   for (const [where, found] of [
     ["package.json", JSON.parse(readFileSync("package.json", "utf8")).version],
-    ["public/index.html footer", (readFileSync("public/index.html", "utf8").match(/Version ([\d.]+)<\/footer>/) || [])[1]],
+    ["public/index.html footer", (readFileSync("public/index.html", "utf8").match(/>Version (\d+\.\d+\.\d+)</) || [])[1]],
     ["the newest CHANGELOG.md heading", newest],
   ]) {
     if (found !== version) throw new Error(`${where} says ${found}, VERSION says ${version}. They must agree.`);

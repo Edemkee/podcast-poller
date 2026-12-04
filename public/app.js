@@ -4,30 +4,24 @@
   const PRESETS = ["19:00", "20:00"];
   const $ = (id) => document.getElementById(id);
 
-  // ---------- browser cache (name + which answer is yours) ----------
-  const cache = {
-    get(key, fallback) {
-      try {
-        const v = localStorage.getItem("recnight." + key);
-        return v === null ? fallback : JSON.parse(v);
-      } catch {
-        return fallback;
-      }
-    },
-    set(key, value) {
-      try {
-        localStorage.setItem("recnight." + key, JSON.stringify(value));
-      } catch {}
-    },
-  };
+  // Older versions kept the typed name and "which answer is mine" in the browser. Nothing
+  // about the visitor is kept there any more (the session cookie is the server's), so tidy up.
+  try {
+    localStorage.removeItem("recnight.name");
+    localStorage.removeItem("recnight.mine");
+  } catch {}
 
   // ---------- state ----------
-  let server = null;                 // { today, weeks: {this, next}, polls }
+  let server = null;                 // { today, weeks: {this, next}, polls, me } once signed in
+  let gateInfo = null;               // { clientId, siteKey } while the sign-in screen is up
+  let credential = null;             // Google's sign-in token, until the password is sent with it
+  let gateNote = { text: "", bad: false };
   let which = "this";                // which week is on screen
   let draft = {};                    // { "2026-11-12": { "19:00": true, "20:00": false, other: false, otherTime: "21:00" } }
   let editingId = null;              // id of the answer in the form (null = a new one)
   let mode = "edit";                 // "edit" = choosing, "done" = submitted and locked
   let editingOther = false;          // true while changing someone else's answer
+  let away = false;                  // "Can't make this week" ticked in the form
   let busy = false;
   let note = { text: "", bad: false };
 
@@ -50,9 +44,15 @@
   const weekStart = () => server.weeks[which];
   const poll = () => server.polls[weekStart()] || null;
   const days = () => Array.from({ length: 7 }, (_, i) => addDays(weekStart(), i));
-  const mineId = () => cache.get("mine", {})[weekStart()] || null;
+  const mine = () => {
+    const p = poll();
+    return (p && Object.values(p.responses).find((r) => r.mine)) || null;
+  };
+  const mineId = () => (mine() ? mine().id : null);
 
   // ---------- tiny DOM helper (text is always set as text, never as HTML) ----------
+  // Replace an element's contents, skipping empty slots (null, false) instead of printing them.
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
     for (const [k, v] of Object.entries(props || {})) {
@@ -66,14 +66,23 @@
     return el;
   }
 
+  // A start time, highlighted when it is not one of the usual ones (19:00, 20:00).
+  const timeNode = (t) => PRESETS.includes(t)
+    ? t
+    : h("mark", { class: "custom-time", title: "Not one of the usual start times" }, t);
+  const awayOf = (r) => !!r.away || !Object.keys(r.slots || {}).length;
+
   // ---------- draft <-> saved answer ----------
   function emptyDraft() {
+    away = false;
     const d = {};
     for (const day of days()) d[day] = { "19:00": false, "20:00": false, other: false, otherTime: "21:00" };
     return d;
   }
   function draftFrom(response) {
     const d = emptyDraft();
+    // Older answers with no evenings meant the same as "Can't make this week".
+    away = !!response.away || !Object.keys(response.slots || {}).length;
     for (const [day, times] of Object.entries(response.slots || {})) {
       if (!d[day]) continue;
       for (const t of times) {
@@ -99,11 +108,10 @@
   // Put the right thing in the form for the week on screen.
   function loadForm() {
     editingOther = false;
-    const p = poll();
-    const mine = p && mineId() && p.responses[mineId()];
-    if (mine) {
-      editingId = mine.id;
-      draft = draftFrom(mine);
+    const own = mine();
+    if (own) {
+      editingId = own.id;
+      draft = draftFrom(own);
       mode = "done";
     } else {
       editingId = null;
@@ -113,68 +121,165 @@
   }
 
   // ---------- the human check (Cloudflare Turnstile) ----------
-  // Creating a poll and every vote or removal carry a fresh token from the widget; the server confirms it
-  // with Cloudflare. A token works once, so the widget is reset after each request.
-  const human = { id: null, token: "", waiters: [] };
+  // Creating a poll, and every vote or removal, carries a token from Cloudflare's widget;
+  // the server confirms it with Cloudflare. The widget sits under the form (or under
+  // "Create poll") and is invisible unless Cloudflare wants a click. Its states:
+  //   off          no site key: the server will say the check is not set up
+  //   loading      the check is running (or the script is still loading)
+  //   ready        a token is waiting to be sent
+  //   interactive  Cloudflare shows a box: Submit waits until it is ticked
+  //   failed       the check failed: the box is shown again
+  //   used         the token went with a request. A new one is fetched only when the next
+  //                action needs it, so no box pops up after a successful submit.
+  const human = { id: null, token: "", state: "loading", waiters: [], failures: 0, waiting: false };
+  const HUMAN_WAIT_MS = Number(window.__humanWaitMs) || 20000; // give up if the check has not even started (tests shorten it)
+  const MAX_FAILURES = 3;
 
+  const siteKey = () => (server && server.siteKey) || (gateInfo && gateInfo.siteKey) || null;
   function setupHuman() {
-    if (human.id !== null || !server || !server.siteKey || !window.turnstile) return;
+    if (!server && !gateInfo) return;
+    if (!siteKey()) {
+      human.state = "off";
+      return;
+    }
+    if (human.id !== null || !window.turnstile) return;
     human.id = window.turnstile.render("#human", {
-      sitekey: server.siteKey,
+      sitekey: siteKey(),
       appearance: "interaction-only", // shows a box only if Cloudflare wants a click
       theme: "auto",
+      retry: "never",                // failures are handled below, so the box comes back predictably
       callback: (token) => {
         human.token = token;
-        human.waiters.splice(0).forEach((done) => done(token));
+        human.failures = 0;
+        setHuman("ready");
+        human.waiters.splice(0).forEach((w) => w.done(token));
       },
-      "expired-callback": () => { human.token = ""; },
-      "error-callback": () => { human.token = ""; },
+      "before-interactive-callback": () => {
+        setHuman("interactive");
+        if (human.waiting) $("human").scrollIntoView({ block: "center", behavior: "smooth" });
+      },
+      "after-interactive-callback": () => setHuman("loading"),
+      "expired-callback": () => { human.token = ""; setHuman("loading"); }, // refreshes by itself
+      "timeout-callback": () => humanFailed(),
+      "error-callback": () => { humanFailed(); return true; },
     });
   }
-  window.onTurnstileLoad = setupHuman;
+  window.onTurnstileLoad = () => { setupHuman(); render(); };
 
-  function humanToken() {
-    if (human.token) return Promise.resolve(human.token);
-    if (server && !server.siteKey) return Promise.resolve(""); // not set up: the server says so
-    return new Promise((resolve, reject) => {
-      const done = (token) => { clearTimeout(timer); resolve(token); };
-      const timer = setTimeout(() => {
-        human.waiters = human.waiters.filter((w) => w !== done);
-        reject(new Error("The human check is not finished. If a box appeared under the button, tick it; otherwise reload the page."));
-      }, 15000);
-      human.waiters.push(done);
-    });
+  function setHuman(state) {
+    human.state = state;
+    showHuman();
   }
 
-  function resetHuman() {
+  // A failed or timed-out check: say so and show the box again (a few times, then give up).
+  function humanFailed() {
     human.token = "";
-    if (human.id !== null && window.turnstile) window.turnstile.reset(human.id);
+    human.failures++;
+    setHuman("failed");
+    if (human.failures > MAX_FAILURES) {
+      human.waiters.splice(0).forEach((w) => w.fail(new Error("The human check keeps failing. Reload the page and try again.")));
+      return;
+    }
+    setTimeout(() => {
+      if (human.state !== "failed" || !window.turnstile) return;
+      setHuman("loading");
+      window.turnstile.reset(human.id);
+    }, 1200);
   }
 
-  // Creating, voting and removing: wait for the human check, send, then get a fresh token.
+  // Start a new check after a used token, but only when the screen needs one: an open
+  // answer form or a "Create poll" button. A finished answer leaves the widget alone.
+  function freshenHuman(force) {
+    if (human.state !== "used" || human.id === null || !window.turnstile) return;
+    if (!force && server && poll() && mode === "done") return;
+    human.state = "loading";
+    window.turnstile.reset(human.id);
+  }
+
+  // The line next to the widget, and the buttons that must wait for it.
+  function showHuman() {
+    const creating = server && !poll();
+    const after = !server ? "open the poll" : creating ? "create the poll" : "submit";
+    const texts = {
+      interactive: human.waiting
+        ? "Tick the box below to confirm you are human. Your request goes through straight after."
+        : `Tick the box below to confirm you are human, then ${after}.`,
+      failed: human.failures > MAX_FAILURES
+        ? "The human check keeps failing. Reload the page and try again."
+        : "The human check did not pass. It will ask again below.",
+      loading: human.waiting ? "Confirming you are human…" : "",
+    };
+    const text = texts[human.state] || "";
+    $("humanNote").textContent = text;
+    $("humanNote").classList.toggle("bad", human.state === "failed");
+    if (server) {
+      renderBar();
+      if (creating) renderVerdict(tally());
+    } else if (gateInfo) renderGate();
+  }
+  // While Cloudflare shows its box (or just failed), the form cannot be submitted.
+  const humanBlocks = () => human.state === "interactive" || human.state === "failed";
+
+  // Resolves with a token, waiting for the check (and the visitor's tick) if needed.
+  function humanToken() {
+    if (human.state === "off") return Promise.resolve(""); // not set up: the server says so
+    if (human.state === "ready" && human.token) return Promise.resolve(human.token);
+    freshenHuman(true);
+    return new Promise((resolve, reject) => {
+      let timer;
+      const w = {
+        done: (token) => { clearTimeout(timer); resolve(token); },
+        fail: (err) => { clearTimeout(timer); human.waiters = human.waiters.filter((x) => x !== w); reject(err); },
+      };
+      // Only give up if nothing is happening; never while the visitor is dealing with the box.
+      const arm = () => {
+        timer = setTimeout(() => {
+          if (humanBlocks()) return arm();
+          w.fail(new Error(window.turnstile
+            ? "The human check did not finish. Try again in a moment."
+            : "The human check did not load. Check your connection or turn off content blockers for this page, then try again."));
+        }, HUMAN_WAIT_MS);
+      };
+      arm();
+      human.waiters.push(w);
+    });
+  }
+
+  // Creating, voting and removing: wait for the human check, send, and mark the token used.
   async function protectedAct(body, after) {
     if (busy) return;
     busy = true;
-    note = { text: "Checking that you are human…", bad: false };
+    human.waiting = true;
+    note = { text: "", bad: false };
     render();
+    showHuman();
     let token;
     try {
       token = await humanToken();
     } catch (err) {
       busy = false;
+      human.waiting = false;
       note = { text: err.message, bad: true };
       render();
+      showHuman();
       return;
     }
+    human.waiting = false;
     busy = false;
+    if (token) {
+      human.token = "";
+      human.state = "used";
+    }
     await act({ ...body, human: token }, after);
-    resetHuman();
+    freshenHuman(false);
+    showHuman();
   }
 
   // ---------- talking to the server ----------
   async function call(body) {
     const unreachable = "Could not reach the poll. Check your connection and try again.";
     let failure = unreachable;
+    let last = { status: 0, json: null };
     // A server hiccup (5xx) or dropped connection is retried quietly; every action is safe to
     // repeat. Not one that carries a human-check token, though: a token works only once.
     const tries = body && body.human !== undefined ? 1 : 3;
@@ -189,9 +294,10 @@
       } catch {}
       if (res && res.ok && json) return json;
       failure = (json && json.error) || unreachable;
+      last = { status: res ? res.status : 0, json };
       if (res && res.status < 500) break;
     }
-    throw new Error(failure);
+    throw Object.assign(new Error(failure), last);
   }
   async function act(body, after) {
     if (busy) return;
@@ -203,6 +309,10 @@
       server = json;
       if (after) after(json);
     } catch (err) {
+      if (err.status === 401 && err.json && err.json.signin) {
+        busy = false;
+        return enterGate(err.json.signin, "Your session ended. Sign in again.");
+      }
       note = { text: err.message, bad: true };
     }
     busy = false;
@@ -240,7 +350,7 @@
 
   // ---------- rendering ----------
   function renderWeeks() {
-    $("weeks").replaceChildren(
+    fill($("weeks"), 
       ...["this", "next"].map((w) =>
         h("button", {
           type: "button",
@@ -262,17 +372,18 @@
     const box = $("verdict");
     const range = rangeLabel(weekStart());
     if (!poll()) {
-      box.replaceChildren(
+      fill(box, 
         h("h1", {}, `No poll for ${which === "this" ? "this" : "next"} week yet`),
         h("p", {}, `Create one and everyone with this link can mark the evenings they can record, Monday to Sunday, ${range}.`),
-        h("button", { type: "button", class: "btn primary", disabled: busy, onclick: () => protectedAct({ action: "create", week: which }, loadForm) }, busy ? "Creating…" : `Create poll for ${range}`),
+        h("button", { type: "button", class: "btn primary", disabled: busy || humanBlocks(), onclick: () => protectedAct({ action: "create", week: which }, loadForm) },
+          busy ? (human.waiting ? "Checking…" : "Creating…") : `Create poll for ${range}`),
         // The answer form (and its message line) is hidden until a poll exists, so say it here.
         note.text ? h("p", { class: "note" + (note.bad ? " bad" : ""), role: "status" }, note.text) : null
       );
       return;
     }
     if (!t.top) {
-      box.replaceChildren(
+      fill(box, 
         h("h1", {}, "No evening picked yet"),
         h("p", {}, t.total
           ? `${t.total} ${t.total === 1 ? "person has" : "people have"} answered, and none of the days work so far.`
@@ -280,12 +391,12 @@
       );
       return;
     }
-    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => `${fmt(day, { weekday: "long" })} ${time}`);
+    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => [`${fmt(day, { weekday: "long" })} `, timeNode(time)]);
     const more = t.leaders.length - names.length;
-    const headline = names.join(" or ") + (more > 0 ? ` or ${more} more` : "");
+    const headline = names.flatMap((n, i) => (i ? [" or ", ...n] : n)).concat(more > 0 ? [` or ${more} more`] : []);
     const count = `${t.top} of ${t.total} ${t.total === 1 ? "person" : "people"}`;
-    box.replaceChildren(
-      h("h1", {}, h("span", { class: "lamp", "aria-hidden": "true" }), headline),
+    fill(box, 
+      h("h1", {}, h("span", { class: "lamp", "aria-hidden": "true" }), ...headline),
       h("p", {}, t.leaders.length > 1 ? `Tied, with ${count} free for each.` : `${count} can make it.`)
     );
   }
@@ -293,17 +404,18 @@
   function renderWeek(t) {
     const box = $("week");
     if (!poll()) {
-      box.replaceChildren();
+      fill(box);
       return;
     }
     const locked = mode === "done" || busy;
-    box.replaceChildren(
+    fill(box, 
       ...days().map((day) => {
         const past = day < server.today;
         const pick = draft[day];
         const off = locked || past;
         const toggle = (key) => () => {
           pick[key] = !pick[key];
+          if (pick[key]) away = false; // picking an evening undoes "Can't make this week"
           renderWeek(tally());
         };
         return h("article", { class: "day" + (past ? " past" : "") + (day === server.today ? " today" : "") },
@@ -316,7 +428,19 @@
             h("div", { class: "other" },
               h("button", { type: "button", class: "chip", "aria-pressed": String(pick.other), disabled: off, onclick: toggle("other") }, pick.other ? "Other, at" : "Other time"),
               pick.other && clock(pick, off))));
-      })
+      }),
+      // After Sunday: the whole week is off. Ticking it clears the evenings picked above.
+      h("article", { class: "day away-card" + (away ? " on" : "") },
+        h("p", { class: "date" }, h("b", {}, "Whole week"), h("span", {}, rangeLabel(weekStart()))),
+        h("div", { class: "picks" },
+          h("button", {
+            type: "button", class: "chip away", "aria-pressed": String(away), disabled: locked,
+            onclick: () => {
+              away = !away;
+              if (away) draft = Object.fromEntries(Object.entries(draft).map(([d, p]) => [d, { ...p, "19:00": false, "20:00": false, other: false }]));
+              renderWeek(tally());
+            },
+          }, "Can't make this week")))
     );
   }
 
@@ -344,11 +468,12 @@
   function renderResults(t) {
     const box = $("results");
     if (!poll() || !t.total) {
-      box.replaceChildren();
+      fill(box);
       return;
     }
     const people = (n) => `${n} ${n === 1 ? "person" : "people"}`;
-    box.replaceChildren(
+    const awayNames = Object.values(poll().responses).filter(awayOf).map((r) => r.name).sort((a, b) => a.localeCompare(b));
+    fill(box, 
       h("h2", {}, "Results so far"),
       t.ranked.length
         ? h("ol", {}, ...t.ranked.map((row) => {
@@ -356,21 +481,23 @@
             return h("li", { class: lead ? "lead" : "" },
               h("span", { class: "n", "aria-label": people(row.who.length) }, String(row.who.length)),
               h("span", { class: "slot" },
-                `${fmt(row.day, { weekday: "long", day: "numeric", month: "short" })}, ${row.t}`,
+                `${fmt(row.day, { weekday: "long", day: "numeric", month: "short" })}, `, timeNode(row.t),
                 lead ? h("em", {}, t.leaders.length > 1 ? "Tied for the lead" : "Leading") : null),
               h("span", { class: "who" }, row.who.join(", ")));
           }))
-        : h("p", {}, "Nobody has picked an evening yet.")
+        : h("p", {}, "Nobody has picked an evening yet."),
+      awayNames.length ? h("p", { class: "away-list" }, h("b", {}, "Can't make this week: "), awayNames.join(", ")) : null
     );
   }
 
   // One line per option, so an answer reads top to bottom.
   function options(r) {
+    if (awayOf(r)) return [["Can't make this week"]];
     const lines = [];
     for (const day of Object.keys(r.slots).sort()) {
-      for (const time of r.slots[day]) lines.push(`${fmt(day, { weekday: "short", day: "numeric", month: "short" })}, ${time}`);
+      for (const time of r.slots[day]) lines.push([`${fmt(day, { weekday: "short", day: "numeric", month: "short" })}, `, timeNode(time)]);
     }
-    return lines.length ? lines : ["Can't make any evening"];
+    return lines;
   }
 
   function renderPeople() {
@@ -378,18 +505,19 @@
     const p = poll();
     const list = p ? Object.values(p.responses).sort((a, b) => a.name.localeCompare(b.name)) : [];
     if (!list.length) {
-      box.replaceChildren();
+      fill(box);
       return;
     }
-    box.replaceChildren(
+    fill(box, 
       h("h2", {}, `${list.length} ${list.length === 1 ? "answer" : "answers"}`),
       h("ul", {}, ...list.map((r) =>
         h("li", { class: mode === "edit" && editingId === r.id ? "editing" : "" },
-          h("span", { class: "who" }, r.name, r.id === mineId() ? h("small", {}, " (you)") : null),
-          h("ul", { class: "what" }, ...options(r).map((line) => h("li", {}, line))),
-          h("span", { class: "acts" },
+          h("span", { class: "who" }, r.name, r.mine ? h("small", {}, " (you)") : null),
+          h("ul", { class: "what" + (awayOf(r) ? " away" : "") }, ...options(r).map((line) => h("li", {}, ...line))),
+          // Your own answer, or anyone's for the owner. The server enforces the same rule.
+          r.editable ? h("span", { class: "acts" },
             h("button", { type: "button", disabled: busy, "aria-label": `Edit ${r.name}'s answer`, onclick: () => startEdit(r) }, "Edit"),
-            h("button", { type: "button", disabled: busy, "aria-label": `Remove ${r.name}'s answer`, onclick: () => removeAnswer(r) }, "Remove")))))
+            h("button", { type: "button", disabled: busy, "aria-label": `Remove ${r.name}'s answer`, onclick: () => removeAnswer(r) }, "Remove")) : null)))
     );
   }
 
@@ -408,18 +536,29 @@
     }
     $("barNote").textContent = text;
     $("barNote").classList.toggle("bad", note.bad);
-    if (done && current) $("name").value = current.name;
-    $("name").disabled = busy || done;
-    // The password stays usable after submitting: removing an answer needs it too.
-    $("password").disabled = busy;
-    $("reveal").disabled = busy;
-    $("submit").disabled = busy;
-    $("submit").textContent = busy ? "Saving…" : done ? "Change my answer" : current ? "Save changes" : "Submit my answer";
+    fill($("answeringAs"), 
+      ...(editingOther && current
+        ? ["Changing ", h("b", {}, current.name), "'s answer"]
+        : ["Answering as ", h("b", {}, server.me.name)]));
+    const own = mine();
+    $("clear").hidden = !own || editingOther;
+    $("clear").disabled = busy || humanBlocks();
+    // While Cloudflare's box is up (or just failed), Submit waits for it. "Change my answer"
+    // needs no check, so it never waits.
+    $("submit").disabled = busy || (!done && humanBlocks());
+    $("submit").textContent = busy
+      ? (human.waiting ? "Checking…" : "Saving…")
+      : done ? "Change my answer" : current ? "Save changes" : "Submit my answer";
     $("cancel").hidden = done || !current;
   }
 
   function render() {
+    if (!server) {
+      if (gateInfo) renderGate();
+      return;
+    }
     setupHuman();
+    freshenHuman(false);
     const t = tally();
     renderWeeks();
     renderVerdict(t);
@@ -431,49 +570,179 @@
 
   // ---------- actions ----------
   function startEdit(r) {
+    if (!r.editable) return;
     editingId = r.id;
-    editingOther = r.id !== mineId();
+    editingOther = !r.mine;
     draft = draftFrom(r);
     mode = "edit";
     note = { text: "", bad: false };
-    $("name").value = r.name;
     render();
     $("answer").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
   }
 
-  // Puts the cursor in the password box with a message, when the password is missing or refused.
-  function askForPassword(text) {
-    note = { text, bad: true };
-    renderBar();
-    $("password").focus({ preventScroll: true });
-    $("password").select();
-    $("password").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" });
+  function removeAnswer(r, question = `Remove ${r.name}'s answer?`) {
+    if (!r || !r.editable || busy) return;
+    if (!confirm(question)) return;
+    protectedAct({ action: "remove", weekStart: weekStart(), id: r.id }, loadForm);
   }
-  const refusedPassword = () => note.bad && /password/i.test(note.text);
 
-  function removeAnswer(r) {
-    const password = $("password").value;
-    if (!password) return askForPassword(`Enter the password to remove ${r.name}'s answer.`);
-    if (!confirm(`Remove ${r.name}'s answer?`)) return;
-    const wasMine = r.id === mineId();
-    protectedAct({ action: "remove", weekStart: weekStart(), id: r.id, password }, () => {
-      if (wasMine) {
-        const mine = cache.get("mine", {});
-        delete mine[weekStart()];
-        cache.set("mine", mine);
-      }
-      $("name").value = cache.get("name", "");
-      loadForm();
-    }).then(() => {
-      if (refusedPassword()) askForPassword(note.text);
-    });
-  }
+  $("clear").addEventListener("click", () => removeAnswer(mine(), "Clear your answers for this week?"));
 
   $("cancel").addEventListener("click", () => {
     note = { text: "", bad: false };
-    $("name").value = cache.get("name", "");
     loadForm();
     render();
+  });
+
+  $("answer").addEventListener("submit", (e) => {
+    e.preventDefault();
+    if (mode === "done") {
+      mode = "edit";
+      note = { text: "", bad: false };
+      render();
+      return;
+    }
+    const slots = slotsFromDraft();
+    if (!away && !Object.keys(slots).length) {
+      note = { text: "Pick at least one evening, or choose “Can't make this week”.", bad: true };
+      renderBar();
+      return;
+    }
+    const forOther = editingOther;
+    const p = poll();
+    const whose = forOther && editingId && p.responses[editingId] ? p.responses[editingId].name : "";
+    protectedAct({ action: "vote", weekStart: weekStart(), id: editingId, slots, ...(away ? { away: true } : {}) }, () => {
+      loadForm();
+      if (forOther) note = { text: `Saved ${whose}'s answer.`, bad: false };
+    });
+  });
+
+  // ---------- signing in ----------
+  // The sign-in screen: Google's button, then the poll's password. The server checks both
+  // (and the human check) and answers with a session cookie; then the page starts over.
+  function enterGate(info, message) {
+    server = null;
+    gateInfo = info || {};
+    credential = null;
+    gateNote = { text: message || "", bad: !!message };
+    for (const id of ["weeks", "verdict", "answer", "results", "people"]) {
+      $(id).hidden = true;
+      if (id !== "answer") fill($(id));
+    }
+    $("account").hidden = true;
+    $("keyBox").hidden = true;
+    $("gate").hidden = false;
+    setupGoogle();
+    setupHuman();
+    freshenHuman(true);
+    renderGate();
+  }
+
+  function setupGoogle() {
+    const g = window.google && window.google.accounts && window.google.accounts.id;
+    if (!gateInfo || !g || $("gsi").childElementCount) return;
+    if (!gateInfo.clientId) {
+      $("gsiNote").textContent = "Google sign-in has not been set up yet.";
+      return;
+    }
+    g.initialize({
+      client_id: gateInfo.clientId,
+      callback: (res) => {
+        credential = res && res.credential ? res.credential : null;
+        gateNote = { text: "", bad: false };
+        renderGate();
+        if (credential && $("password").value) signIn(); // both done: go straight on
+        else if (credential) $("password").focus();
+      },
+      auto_select: false,
+      cancel_on_tap_outside: true,
+      context: "signin",
+      ux_mode: "popup",
+    });
+    g.renderButton($("gsi"), {
+      type: "standard", size: "large", text: "signin_with", shape: "pill",
+      theme: matchMedia("(prefers-color-scheme: dark)").matches ? "filled_black" : "outline",
+    });
+  }
+  window.onGoogleLoad = () => setupGoogle();
+
+  // Only the name is read from Google's token, to say who is signing in.
+  function credentialName() {
+    try {
+      const part = credential.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      const json = JSON.parse(decodeURIComponent(escape(atob(part))));
+      return typeof json.name === "string" ? json.name : "";
+    } catch {
+      return "";
+    }
+  }
+
+  function renderGate() {
+    if (!gateInfo) return;
+    const name = credential ? credentialName() : "";
+    if (gateInfo.clientId) {
+      $("gsiNote").textContent = credential ? `Signed in with Google${name ? " as " + name : ""}.` : "";
+    }
+    $("gsiNote").classList.toggle("done", !!credential);
+    $("password").disabled = busy;
+    $("reveal").disabled = busy;
+    $("enter").disabled = busy || humanBlocks();
+    $("enter").textContent = busy ? (human.waiting ? "Checking…" : "Opening…") : "Open the poll";
+    $("gateNote").textContent = gateNote.text;
+    $("gateNote").classList.toggle("bad", gateNote.bad);
+  }
+
+  async function signIn() {
+    if (busy) return;
+    if (!credential) {
+      gateNote = { text: "First sign in with Google, with the button above.", bad: true };
+      return renderGate();
+    }
+    const password = $("password").value;
+    if (!password) {
+      gateNote = { text: "Enter the poll's password.", bad: true };
+      renderGate();
+      return $("password").focus();
+    }
+    busy = true;
+    human.waiting = true;
+    gateNote = { text: "", bad: false };
+    renderGate();
+    showHuman();
+    let token;
+    try {
+      token = await humanToken();
+    } catch (err) {
+      busy = false;
+      human.waiting = false;
+      gateNote = { text: err.message, bad: true };
+      renderGate();
+      showHuman();
+      return;
+    }
+    human.waiting = false;
+    if (token) {
+      human.token = "";
+      human.state = "used";
+    }
+    try {
+      await call({ action: "signin", credential, password, human: token });
+      location.reload(); // the session cookie is set: start over, signed in
+      return;
+    } catch (err) {
+      busy = false;
+      if (err.status === 401) credential = null; // Google's part failed or expired: sign in with Google again
+      gateNote = { text: err.message, bad: true };
+      freshenHuman(true);
+      renderGate();
+      showHuman();
+      if (/password/i.test(err.message) && err.status !== 429) $("password").select();
+    }
+  }
+
+  $("gate").addEventListener("submit", (e) => {
+    e.preventDefault();
+    signIn();
   });
 
   // The password is masked until "Show" is pressed. It is never stored in the browser.
@@ -485,50 +754,34 @@
     $("reveal").setAttribute("aria-label", show ? "Hide password" : "Show password");
   });
 
-  $("name").addEventListener("input", (e) => {
-    if (!editingOther) cache.set("name", e.target.value.trim());
+  $("signout").addEventListener("click", async () => {
+    try {
+      await call({ action: "signout" });
+    } catch {}
+    try {
+      window.google && window.google.accounts.id.disableAutoSelect();
+    } catch {}
+    location.reload();
   });
 
-  $("answer").addEventListener("submit", (e) => {
-    e.preventDefault();
-    if (mode === "done") {
-      mode = "edit";
-      note = { text: "", bad: false };
-      render();
-      return;
-    }
-    const name = $("name").value.trim();
-    if (!name) {
-      note = { text: "Add your name so the others know whose answer this is.", bad: true };
-      renderBar();
-      $("name").focus();
-      return;
-    }
-    const password = $("password").value;
-    if (!password) return askForPassword("Enter the password to submit your answer.");
-    const forOther = editingOther;
-    const week = weekStart();
-    protectedAct({ action: "vote", weekStart: week, id: editingId, name, password, slots: slotsFromDraft() }, (json) => {
-      if (!forOther) {
-        cache.set("name", name);
-        cache.set("mine", { ...cache.get("mine", {}), [week]: json.id });
-      }
-      $("name").value = cache.get("name", "");
-      loadForm();
-      if (forOther) note = { text: `Saved ${name}'s answer.`, bad: false };
-    }).then(() => {
-      // A refused password leaves the answer open; put the cursor back in the password box.
-      if (refusedPassword()) askForPassword(note.text);
-    });
-  });
+  // Who is signed in, top right; the account key is tucked away in the footer.
+  function renderAccount() {
+    $("gate").hidden = true;
+    for (const id of ["weeks", "verdict", "results", "people"]) $(id).hidden = false;
+    $("account").hidden = false;
+    fill($("accountName"), h("b", {}, server.me.name), server.me.owner ? h("small", {}, " (owner)") : null);
+    $("keyBox").hidden = false;
+    $("accountKey").textContent = server.me.key;
+  }
 
   // ---------- keep everyone's screen fresh ----------
   async function refresh() {
-    if (busy || document.hidden) return;
+    if (!server || busy || document.hidden) return;
     try {
       const json = await call();
       if (busy) return;
       const weekChanged = server.weeks.this !== json.weeks.this;
+      if (busy || !server) return;
       server = json;
       // Leave a half-finished answer alone; only refresh the counts around it.
       if (weekChanged || mode === "done" || (editingId && !poll()?.responses[editingId])) loadForm();
@@ -538,24 +791,28 @@
         renderResults(t);
         renderPeople();
       } else render();
-    } catch {}
+    } catch (err) {
+      if (err.status === 401 && err.json && err.json.signin && server && !busy) enterGate(err.json.signin, "Your session ended. Sign in again.");
+    }
   }
 
   (async function start() {
-    $("name").value = cache.get("name", "");
     try {
       server = await call();
-      // Open on next week's poll if that is the only one that exists.
-      if (!server.polls[server.weeks.this] && server.polls[server.weeks.next]) which = "next";
-      loadForm();
-      render();
-      setInterval(refresh, 30000);
-      document.addEventListener("visibilitychange", refresh);
     } catch (err) {
-      $("verdict").replaceChildren(
+      if (err.status === 401 && err.json && err.json.signin) return enterGate(err.json.signin);
+      fill($("verdict"), 
         h("h1", {}, "The poll did not load"),
         h("p", {}, err.message),
         h("button", { type: "button", class: "btn primary", onclick: () => location.reload() }, "Reload the page"));
+      return;
     }
+    // Open on next week's poll if that is the only one that exists.
+    if (!server.polls[server.weeks.this] && server.polls[server.weeks.next]) which = "next";
+    renderAccount();
+    loadForm();
+    render();
+    setInterval(refresh, 30000);
+    document.addEventListener("visibilitychange", refresh);
   })();
 })();
