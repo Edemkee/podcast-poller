@@ -1,9 +1,10 @@
 // "Sign in with Google": checks the ID token that Google's sign-in button hands the page.
 // The token is a JWT signed by Google; it is checked here with Google's public keys, with
 // no library and no Netlify imports, so the site can move to another host.
-// Only two things are taken from it: the account's ID ("sub"), which never leaves this
-// server unhashed (see accountKey in src/session.mjs), and the display name. Everything else
-// in the token (email address, picture, …) is ignored and never stored.
+// Three things are taken from it: the account's ID ("sub"), which never leaves this server
+// unhashed (see accountKey in src/session.mjs), the display name, and the email address
+// (only if Google says it is verified), for invites and notifications. Everything else in
+// the token (picture, locale, …) is ignored.
 // Docs: https://developers.google.com/identity/gsi/web/guides/verify-google-id-token
 import { createPublicKey, verify as verifySignature } from "node:crypto";
 
@@ -16,7 +17,8 @@ const decode = (part) => JSON.parse(Buffer.from(part, "base64url").toString("utf
 export const cleanName = (name) =>
   (typeof name === "string" ? name.replace(/\s+/g, " ").trim().slice(0, 40) : "") || "Someone";
 
-// Returns verify(idToken) -> { ok: true, sub, name } or { ok: false, reason }.
+// Returns verify(idToken) -> { ok: true, sub, name, email } or { ok: false, reason }.
+// email is null unless Google marks it verified.
 // reason: "not-configured", "missing", "malformed", "unreachable", "unknown-key",
 // "bad-signature", "wrong-issuer", "wrong-audience", "expired".
 export function googleVerifier({ clientId, jwksUrl = GOOGLE_JWKS, fetchImpl = fetch, now = () => Date.now(), timeoutMs = 8000 } = {}) {
@@ -69,6 +71,7 @@ export function googleVerifier({ clientId, jwksUrl = GOOGLE_JWKS, fetchImpl = fe
     if (typeof claims.exp !== "number" || claims.exp < t - SKEW_S) return { ok: false, reason: "expired" };
     if (typeof claims.iat === "number" && claims.iat > t + SKEW_S) return { ok: false, reason: "malformed" };
     if (typeof claims.sub !== "string" || !claims.sub) return { ok: false, reason: "malformed" };
-    return { ok: true, sub: claims.sub, name: cleanName(claims.name) };
+    const email = claims.email_verified === true && typeof claims.email === "string" ? claims.email.trim().toLowerCase() : null;
+    return { ok: true, sub: claims.sub, name: cleanName(claims.name), email };
   };
 }

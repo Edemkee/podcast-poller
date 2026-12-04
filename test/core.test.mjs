@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { generateKeyPairSync, createSign } from "node:crypto";
-import { handle, mondayOf, addDays, todayIn, MAX_TRIES, LOCK_MINUTES } from "../src/poll-core.mjs";
+import { handle, mondayOf, addDays, todayIn } from "../src/poll-core.mjs";
+import { runNotifications, STALE_DAYS } from "../src/notify.mjs";
 import { turnstileVerifier } from "../src/turnstile.mjs";
 import { googleVerifier } from "../src/google.mjs";
+import { mailgunMailer, sendEach } from "../src/mailer.mjs";
 import { accountKey, readSession, sessionCookie, COOKIE, SESSION_HOURS } from "../src/session.mjs";
+import { zonedToUtc, daysBetween, isDate, weekdayOf } from "../src/time.mjs";
+import { currentRound, roundDates, slugify } from "../src/model.mjs";
+import { TEMPLATE_NAMES } from "../src/emails.mjs";
 
 function memoryStore(initial = null) {
   let data = initial, version = 0, failNext = 0;
@@ -19,277 +24,487 @@ function memoryStore(initial = null) {
   };
 }
 // Made-up settings for the tests; the real ones live only in Netlify's settings.
-const PW = "test-only-password";
 const SECRET = "session-secret-for-tests";
 const CLIENT = "client-id-for-tests.apps.googleusercontent.com";
 // A stand-in for Cloudflare Turnstile: only this token counts as human.
 const HUMAN = "token-from-a-human";
 const fakeHuman = async (token) => (token === HUMAN ? { ok: true } : { ok: false, reason: token ? "invalid-input-response" : "missing" });
-// A stand-in for Google: the credential "google:<account id>:<name>" signs in that account.
+// A stand-in for Google: "google:<account id>:<name>:<email>" signs in that account.
 const fakeGoogle = async (cred) => {
-  const m = /^google:([^:]+):(.+)$/.exec(typeof cred === "string" ? cred : "");
-  if (m) return { ok: true, sub: m[1], name: m[2] };
+  const m = /^google:([^:]+):([^:]+):?(.*)$/.exec(typeof cred === "string" ? cred : "");
+  if (m) return { ok: true, sub: m[1], name: m[2], email: m[3] === "unverified" ? null : (m[3] || `${m[1]}@example.com`).toLowerCase() };
   return { ok: false, reason: cred === "expired" ? "expired" : cred ? "bad-signature" : "missing" };
 };
-const OWNER = "owner-account-id";
-const at = (iso) => ({
-  now: new Date(iso), tz: "Europe/Budapest", password: PW, sessionSecret: SECRET, googleClientId: CLIENT,
-  owners: [accountKey(OWNER, SECRET)], verifyHuman: fakeHuman, verifyGoogle: fakeGoogle,
-  attempts: memoryStore(), client: "203.0.113.7", siteKey: "site-key-for-tests", contentType: "application/json",
+// A stand-in for Mailgun that keeps what it was given.
+function fakeMailer() {
+  const sent = [];
+  return { sent, async send(m) { if (m.to.startsWith("bounce")) throw new Error("Mailgun answered 400"); sent.push(m); } };
+}
+const ADMIN = "admin-google-id";
+const ADMIN_KEY = accountKey(ADMIN, SECRET);
+const key = (sub) => accountKey(sub, SECRET);
+const mail = fakeMailer();
+const at = (iso, extra = {}) => ({
+  now: new Date(iso), tz: "Europe/Budapest", sessionSecret: SECRET, googleClientId: CLIENT, admins: [ADMIN_KEY],
+  verifyHuman: fakeHuman, verifyGoogle: fakeGoogle, mailer: mail, baseUrl: "https://poll.example",
+  client: "203.0.113.7", siteKey: "site-key-for-tests", contentType: "application/json", ...extra,
 });
 const cookieOf = (setCookie) => setCookie.split(";")[0];
-const signin = (sub, name, extra = {}) => ({ action: "signin", credential: `google:${sub}:${name}`, password: PW, human: HUMAN, ...extra });
-// Signs an account in and returns the request options carrying its session cookie.
-async function as(store, opts, sub, name) {
-  const r = await handle(store, "POST", signin(sub, name), opts);
+const signinBody = (sub, name, extra = {}) => ({ action: "signin", credential: `google:${sub}:${name}`, human: HUMAN, ...extra });
+async function as(store, opts, sub, name, extra) {
+  const r = await handle(store, "POST", signinBody(sub, name, extra), opts);
   assert.equal(r.status, 200, r.json.error);
-  return { ...opts, cookie: cookieOf(r.setCookie) };
+  return { ...opts, cookie: cookieOf(r.setCookie), goto: r.json.goto };
 }
-const vote = (extra) => ({ action: "vote", human: HUMAN, weekStart: "2026-11-09", ...extra });
-const answers = (r, week = "2026-11-09") => Object.values(r.json.polls[week].responses);
+const get = (store, opts, query = {}) => handle(store, "GET", null, { ...opts, query });
+const post = (store, opts, body) => handle(store, "POST", body, opts);
 let n = 0;
 const ok = (name) => console.log("ok", ++n, name);
 
-// dates
-assert.equal(mondayOf("2026-11-10"), "2026-11-09");
-assert.equal(mondayOf("2026-11-15"), "2026-11-09"); // Sunday belongs to the week before it ends
-assert.equal(mondayOf("2026-11-16"), "2026-11-16");
-assert.equal(addDays("2026-11-30", 6), "2026-12-06");
+// ---------- dates and times ----------
+assert.equal(mondayOf("2026-12-10"), "2026-12-07");
+assert.equal(mondayOf("2026-12-13"), "2026-12-07");
 assert.equal(addDays("2026-12-28", 7), "2027-01-04");
-assert.equal(todayIn("Europe/Budapest", new Date("2026-11-15T23:30:00Z")), "2026-11-16"); // past midnight locally
-assert.equal(mondayOf("2026-03-29"), "2026-03-23"); // DST change day
-ok("week maths, month/year rollover, timezone");
+assert.equal(todayIn("Europe/Budapest", new Date("2026-12-06T23:30:00Z")), "2026-12-07");
+assert.equal(weekdayOf("2026-12-13"), 6);
+assert.equal(daysBetween("2026-12-07", "2027-01-04"), 28);
+assert.ok(isDate("2026-02-28") && !isDate("2026-02-30") && !isDate("2026-2-3"));
+assert.equal(new Date(zonedToUtc("2026-12-10", "20:00", "Europe/Budapest")).toISOString(), "2026-12-10T19:00:00.000Z", "winter: UTC+1");
+assert.equal(new Date(zonedToUtc("2026-07-10", "20:00", "Europe/Budapest")).toISOString(), "2026-07-10T18:00:00.000Z", "summer: UTC+2");
+assert.equal(new Date(zonedToUtc("2026-03-29", "20:00", "Europe/Budapest")).toISOString(), "2026-03-29T18:00:00.000Z", "the day clocks change");
+assert.equal(slugify("Recording Night: Ősz!"), "recording-night-osz");
+ok("dates, weekdays, time zones (winter, summer, the change), slugs");
 
-const tue = at("2026-11-10T12:00:00Z");
-const s = memoryStore();
+const T0 = "2026-12-08T12:00:00Z"; // Tuesday, 13:00 in Budapest
+const t0 = at(T0);
 let r;
 
-// ---------- nothing without signing in ----------
-r = await handle(s, "GET", null, tue);
-assert.equal(r.status, 401);
-assert.deepEqual(r.json.signin, { clientId: CLIENT, siteKey: "site-key-for-tests" });
-assert.equal(r.json.polls, undefined, "no poll data without a session");
-for (const body of [{ action: "create", week: "this", human: HUMAN }, vote({ away: true, slots: {} }), { action: "remove", human: HUMAN, weekStart: "2026-11-09", id: "x" }]) {
-  r = await handle(s, "POST", body, tue);
-  assert.equal(r.status, 401, body.action);
-}
-assert.equal(s.peek(), null);
-for (const missing of ["password", "sessionSecret", "googleClientId"]) {
-  r = await handle(s, "GET", null, { ...tue, [missing]: undefined });
-  assert.equal(r.status, 403); assert.match(r.json.error, /not been set up/);
-}
-r = await handle(s, "POST", signin("ana", "Ana"), { ...tue, contentType: "text/plain" });
-assert.equal(r.status, 415, "only JSON, which other sites cannot send unasked");
-r = await handle(s, "POST", { action: "signout" }, tue);
-assert.match(r.setCookie, new RegExp(`^${COOKIE}=;.*Max-Age=0`));
-ok("without a session nothing is shown or changed; not set up refuses; only JSON; signing out clears the cookie");
-
-// ---------- signing in: human check, Google, password ----------
+// ---------- before signing in ----------
 {
-  const opts = { ...tue, attempts: memoryStore() };
-  r = await handle(s, "POST", signin("ana", "Ana", { password: undefined }), opts);
-  assert.equal(r.status, 403); assert.match(r.json.error, /password/);
-  assert.equal(r.setCookie, undefined, "Google alone is not enough");
-  assert.equal(opts.attempts.peek().clients[Object.keys(opts.attempts.peek().clients)[0]].fails, 1, "a missing password counts as a wrong one");
-  opts.attempts = memoryStore();
-  r = await handle(s, "POST", signin("ana", "Ana", { credential: undefined }), opts);
-  assert.equal(r.status, 401); assert.match(r.json.error, /Sign in with Google first/);
-  assert.equal(r.setCookie, undefined, "the password alone is not enough");
-  r = await handle(s, "POST", signin("ana", "Ana", { credential: "forged" }), opts);
-  assert.equal(r.status, 401); assert.match(r.json.error, /Google did not confirm/);
-  r = await handle(s, "POST", signin("ana", "Ana", { credential: "expired" }), opts);
-  assert.match(r.json.error, /expired/);
-  assert.equal(opts.attempts.peek(), null, "Google failures do not count as wrong passwords");
-  r = await handle(s, "POST", signin("ana", "Ana", { human: "made-up", password: "guess" }), opts);
+  const s = memoryStore();
+  r = await get(s, t0);
+  assert.equal(r.status, 401);
+  assert.deepEqual(r.json.signin, { clientId: CLIENT, siteKey: "site-key-for-tests" });
+  assert.equal(r.json.polls, undefined);
+  r = await post(s, t0, { action: "createPoll", name: "x", cadence: 0, dates: ["2026-12-09"] });
+  assert.equal(r.status, 401);
+  for (const missing of ["sessionSecret", "googleClientId"]) {
+    r = await get(s, { ...t0, [missing]: undefined });
+    assert.equal(r.status, 403); assert.match(r.json.error, /not been set up/);
+  }
+  r = await post(s, { ...t0, contentType: "text/plain" }, signinBody("x", "X"));
+  assert.equal(r.status, 415);
+  r = await post(s, t0, { action: "signout" });
+  assert.match(r.setCookie, new RegExp(`^${COOKIE}=;.*Max-Age=0`));
+  assert.equal(s.peek(), null, "nothing stored");
+  ok("without a session nothing is shown or changed; not set up refuses; only JSON; signing out clears the cookie");
+}
+
+// ---------- signing in ----------
+{
+  const s = memoryStore();
+  r = await post(s, t0, signinBody("ana", "Ana", { human: "made-up" }));
   assert.equal(r.status, 403); assert.match(r.json.error, /human/);
-  assert.equal(opts.attempts.peek(), null, "a bot never gets to try a password");
-  r = await handle(s, "POST", signin("ana", "Ana", { password: "guess" }), opts);
-  assert.equal(r.status, 403); assert.match(r.json.error, /Wrong password\. 2 tries left/);
-  r = await handle(s, "POST", signin("ana", "Ana"), opts);
+  r = await post(s, t0, signinBody("ana", "Ana", { credential: "forged" }));
+  assert.equal(r.status, 401); assert.match(r.json.error, /Google did not confirm/);
+  r = await post(s, t0, signinBody("ana", "Ana", { credential: "expired" }));
+  assert.match(r.json.error, /expired/);
+  r = await post(s, t0, signinBody("ana", "Ana", { credential: "google:ana:Ana:unverified" }));
+  assert.equal(r.status, 401); assert.match(r.json.error, /no verified email/);
+  assert.equal(s.peek(), null, "failed sign-ins store nothing");
+  r = await post(s, t0, { action: "signin", credential: "google:ana:Ana:Ana@Example.COM", human: HUMAN });
   assert.equal(r.status, 200);
   assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Strict/); assert.match(r.setCookie, /Secure/);
-  assert.doesNotMatch(r.setCookie, /Max-Age|Expires/, "a browser-session cookie");
-  const value = Buffer.from(cookieOf(r.setCookie).split("=")[1].split(".")[0], "base64url").toString();
-  assert.ok(!value.includes("ana\""), "the Google account id is not in the cookie, only its hash");
-  ok("signing in needs the human check, a Google sign-in and the password; each alone gets nothing");
+  assert.doesNotMatch(r.setCookie, /Max-Age|Expires/);
+  const u = s.peek().users[key("ana")];
+  assert.deepEqual(Object.keys(u).sort(), ["createdAt", "email", "id", "lastSeen", "name"]);
+  assert.equal(u.email, "ana@example.com");
+  assert.ok(!JSON.stringify(s.peek()).includes('"ana"'), "the Google account id is stored only as a hash");
+  const ana = { ...t0, cookie: cookieOf(r.setCookie) };
+  r = await get(s, ana);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.polls, [], "signed in but in no poll: sees nothing");
+  assert.equal(r.json.me.canCreate, false);
+  ok("signing in needs the human check and Google with a verified email (no password); the user record holds id, email and name");
 }
 
-// ---------- the session ----------
-const ana = await as(s, tue, "ana-id", "Ana");
-r = await handle(s, "GET", null, ana);
+// ---------- the poll from before: carried over ----------
+const legacy = { polls: {
+  "2026-12-07": { weekStart: "2026-12-07", createdAt: "2026-12-07T08:00:00Z", responses: {
+    a1: { id: "a1", name: "Ana", owner: key("ana-id"), slots: { "2026-12-10": ["20:00"] }, updatedAt: "2026-12-07T09:00:00Z" },
+    b1: { id: "b1", name: "Ben", owner: key("ben-id"), slots: {}, away: true, updatedAt: "2026-12-07T10:00:00Z" },
+    old: { id: "old", name: "Old", slots: { "2026-12-11": ["19:00"] }, updatedAt: "2026-12-07T10:00:00Z" } } },
+} };
+const s = memoryStore(structuredClone(legacy));
+const ana = await as(s, t0, "ana-id", "Ana");
+r = await get(s, ana);
+assert.equal(s.peek().version, 2, "migrated on first use");
+assert.equal(r.json.polls.length, 1);
+const legacyPoll = r.json.polls[0];
+assert.equal(legacyPoll.name, "Recording night");
+assert.equal(legacyPoll.role, "member", "who answered before keeps access");
+assert.equal(legacyPoll.cadence, 1);
+assert.match(legacyPoll.url, new RegExp(`^/p/poll/recording-night-${legacyPoll.id}$`), "no creator name yet");
+const admin = await as(s, t0, ADMIN, "Edem Kee");
+r = await get(s, admin, { view: "poll", id: legacyPoll.id });
+assert.equal(r.json.poll.url, `/p/edem-kee/recording-night-${legacyPoll.id}`, "the admin's name goes into the address at their first sign-in");
+assert.equal(r.json.poll.role, "owner");
+const thisRound = r.json.poll.rounds[0];
+assert.deepEqual(thisRound.dates, ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]);
+assert.equal(Object.keys(thisRound.responses).length, 3, "answers kept");
+assert.equal(r.json.poll.rounds[1].start, "2026-12-14", "and next week's round");
+assert.deepEqual(r.json.poll.members.map((m) => m.role).sort(), ["member", "member", "owner"]);
+ok("the old weekly poll becomes the admin's weekly “Recording night”, with its answers and its people");
+
+const pid = legacyPoll.id;
+
+// ---------- who sees what ----------
+const stranger = await as(s, t0, "stranger", "Stranger");
+r = await get(s, stranger, { view: "poll", id: pid });
+assert.equal(r.status, 404, "not a member: the poll does not exist for them");
+r = await get(s, stranger, { view: "admin" });
+assert.equal(r.status, 403);
+r = await get(s, ana, { view: "poll", id: pid });
 assert.equal(r.status, 200);
-assert.deepEqual(r.json.weeks, { this: "2026-11-09", next: "2026-11-16" });
-assert.deepEqual(r.json.polls, {});
-assert.deepEqual(r.json.me, { name: "Ana", owner: false, key: accountKey("ana-id", SECRET) });
-assert.equal(s.peek(), null, "nothing written on a plain read");
-const tampered = ana.cookie.replace(/.$/, (c) => (c === "A" ? "B" : "A"));
-assert.equal((await handle(s, "GET", null, { ...ana, cookie: tampered })).status, 401, "tampered cookie");
-assert.equal((await handle(s, "GET", null, { ...ana, now: new Date(Date.parse("2026-11-10T12:00:00Z") + SESSION_HOURS * 3600e3 + 1000) })).status, 401, "expired session");
-assert.equal((await handle(s, "GET", null, { ...ana, password: "new-password" })).status, 401, "a new password signs everyone out");
-assert.equal((await handle(s, "GET", null, { ...ana, sessionSecret: "other" })).status, 401, "a new secret signs everyone out");
-ok(`a session shows the poll; tampered, ${SESSION_HOURS}-hour-old or pre-password-change cookies do not`);
+assert.equal(r.json.poll.manage, false);
+assert.equal(r.json.poll.members, undefined, "members' emails only for owners");
+const mineA = r.json.poll.rounds[0].responses.a1;
+assert.deepEqual([mineA.mine, mineA.editable], [true, true]);
+assert.deepEqual([r.json.poll.rounds[0].responses.b1.mine, r.json.poll.rounds[0].responses.b1.editable], [false, false]);
+assert.ok(!JSON.stringify(r.json).includes(key("ben-id")), "no one else's account key is sent");
+ok("members see the poll, strangers get 404; owners alone see members; answers marked mine/editable");
 
-// ---------- creating polls ----------
-for (const token of [undefined, "", "made-up-token"]) {
-  r = await handle(s, "POST", { action: "create", week: "this", human: token }, ana);
-  assert.equal(r.status, 403);
-  assert.match(r.json.error, /human/);
-}
-r = await handle(s, "POST", { action: "create", week: "this", human: HUMAN }, { ...ana, verifyHuman: undefined });
-assert.match(r.json.error, /switched off/);
-assert.equal(s.peek(), null, "no poll created without the human check");
-r = await handle(s, "POST", { action: "create", week: "this", human: HUMAN }, ana);
-r = await handle(s, "POST", { action: "create", week: "next", human: HUMAN }, ana);
-assert.deepEqual(Object.keys(r.json.polls).sort(), ["2026-11-09", "2026-11-16"]);
-ok("creating a poll needs a session and the human check; then this week and next week");
-
-// ---------- answers belong to accounts ----------
-r = await handle(s, "POST", vote({ name: "Somebody Else",
-  slots: { "2026-11-12": ["20:00", "19:00", "20:00"], "2026-11-13": ["21:30"], "2026-11-14": [] } }), ana);
-const anaId = r.json.id;
-let mine = r.json.polls["2026-11-09"].responses[anaId];
-assert.deepEqual(mine.slots, { "2026-11-12": ["19:00", "20:00"], "2026-11-13": ["21:30"] });
-assert.equal(mine.name, "Ana", "the name comes from Google, not from the request");
-assert.equal(mine.mine, true); assert.equal(mine.editable, true);
-assert.equal(mine.owner, undefined, "account keys are never sent to the page");
-const stored = s.peek().polls["2026-11-09"].responses[anaId];
-assert.deepEqual(Object.keys(stored).sort(), ["id", "name", "owner", "slots", "updatedAt"]);
-assert.equal(stored.owner, accountKey("ana-id", SECRET));
-assert.ok(!JSON.stringify(s.peek()).includes("ana-id"), "the Google account id is never stored");
-ok("an answer stores only the name, a hashed account key and the evenings; times trimmed, de-duplicated, custom kept");
-
-r = await handle(s, "POST", vote({ slots: { "2026-11-11": ["19:00"] } }), ana);
-assert.equal(r.json.id, anaId);
-assert.equal(answers(r).length, 1);
-assert.deepEqual(r.json.polls["2026-11-09"].responses[anaId].slots, { "2026-11-11": ["19:00"] });
-ok("one answer per account per week: answering again changes it");
-
-const ben = await as(s, tue, "ben-id", "Ana"); // same display name, different account
-r = await handle(s, "POST", vote({ slots: { "2026-11-12": ["20:00"] } }), ben);
-const benId = r.json.id;
-assert.notEqual(benId, anaId, "a second account with the same name gets its own answer");
-const seenByBen = r.json.polls["2026-11-09"].responses;
-assert.equal(seenByBen[anaId].mine, false); assert.equal(seenByBen[anaId].editable, false);
-assert.equal(seenByBen[benId].editable, true);
-r = await handle(s, "POST", vote({ id: anaId, slots: { "2026-11-15": ["20:00"] } }), ben);
-assert.equal(r.status, 403); assert.match(r.json.error, /only change your own/);
-r = await handle(s, "POST", { action: "remove", human: HUMAN, weekStart: "2026-11-09", id: anaId }, ben);
-assert.equal(r.status, 403); assert.match(r.json.error, /only remove your own/);
-assert.deepEqual(s.peek().polls["2026-11-09"].responses[anaId].slots, { "2026-11-11": ["19:00"] }, "Ana's answer untouched");
-ok("others can see but not change or remove your answer");
-
-const owner = await as(s, tue, OWNER, "Edem");
-r = await handle(s, "GET", null, owner);
-assert.equal(r.json.me.owner, true);
-assert.ok(answers(r).every((a) => a.editable), "the owner may change every answer");
-r = await handle(s, "POST", vote({ id: anaId, away: true, slots: {} }), owner);
+// ---------- answering ----------
+r = await post(s, ana, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, slots: { "2026-12-10": ["21:30", "20:00", "20:00"] } });
 assert.equal(r.status, 200);
-const changed = s.peek().polls["2026-11-09"].responses[anaId];
-assert.equal(changed.away, true); assert.equal(changed.name, "Ana");
-assert.equal(changed.owner, accountKey("ana-id", SECRET), "the answer still belongs to Ana");
-r = await handle(s, "POST", { action: "remove", human: HUMAN, weekStart: "2026-11-09", id: benId }, owner);
-assert.equal(r.status, 200);
-assert.equal(r.json.polls["2026-11-09"].responses[benId], undefined);
-ok("the owner can change or remove anyone's answer, which stays theirs");
-
-r = await handle(s, "POST", { action: "remove", human: HUMAN, weekStart: "2026-11-09", id: anaId }, ana);
-assert.equal(r.status, 200);
-assert.equal(answers(r).length, 0);
-r = await handle(s, "POST", { action: "remove", human: HUMAN, weekStart: "2026-11-09", id: anaId }, ana);
-assert.equal(r.status, 200, "clearing twice is fine");
-ok("you can clear your own answer for the week");
-
-for (const [bad, why] of [
-  [vote({ slots: { "2026-11-16": ["19:00"] } }), "day outside week"],
-  [vote({ slots: { "2026-11-12": ["25:00"] } }), "bad time"],
-  [vote({ slots: { "2026-11-12": "19:00" } }), "times not a list"],
-  [{ action: "create", human: HUMAN, week: "2027" }, "bad week"],
-  [{ action: "nope", weekStart: "2026-11-09" }, "unknown action"],
-  [null, "no body"],
+assert.equal(r.json.id, "a1", "one answer per account per round");
+r = await post(s, ana, { action: "vote", pollId: pid, round: thisRound.k, human: "nope", slots: { "2026-12-10": ["20:00"] } });
+assert.equal(r.status, 403, "answers need the human check");
+for (const [body, why] of [
+  [{ slots: { "2026-12-14": ["19:00"] } }, "day not in this round"],
+  [{ slots: { "2026-12-10": ["25:00"] } }, "bad time"],
+  [{ slots: {} }, "empty"],
+  [{ away: true, slots: { "2026-12-10": ["19:00"] } }, "both"],
 ]) {
-  r = await handle(s, "POST", bad, ana);
+  r = await post(s, ana, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, ...body });
   assert.equal(r.status, 400, why);
 }
-r = await handle(s, "POST", vote({ weekStart: "2026-11-02", away: true, slots: {} }), ana);
+r = await post(s, ana, { action: "vote", pollId: pid, round: thisRound.k + 5, human: HUMAN, slots: { "2026-12-10": ["19:00"] } });
+assert.equal(r.status, 404, "a round that is not open");
+const ben = await as(s, t0, "ben-id", "Ben");
+r = await post(s, ben, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, id: "a1", slots: { "2026-12-12": ["19:00"] } });
+assert.equal(r.status, 403, "not someone else's answer");
+r = await post(s, ben, { action: "removeAnswer", pollId: pid, round: thisRound.k, human: HUMAN, id: "a1" });
+assert.equal(r.status, 403);
+r = await post(s, ben, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, slots: { "2026-12-10": ["21:30"] } });
+assert.equal(r.json.id, "b1");
+r = await post(s, admin, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, id: "b1", slots: { "2026-12-10": ["20:00"] } });
+assert.equal(r.status, 200, "the owner may change anyone's answer");
+assert.equal(s.peek().polls[pid].rounds[String(thisRound.k)].responses.b1.owner, key("ben-id"), "which stays theirs");
+r = await post(s, stranger, { action: "vote", pollId: pid, round: thisRound.k, human: HUMAN, slots: { "2026-12-10": ["20:00"] } });
+assert.equal(r.status, 404, "strangers cannot answer");
+ok("answers: one per person per round, only days of the round, own answer only (owner: any), human check, strangers refused");
+
+// ---------- creating polls ----------
+r = await post(s, ana, { action: "createPoll", name: "Ana's", cadence: 0, dates: ["2026-12-09"] });
+assert.equal(r.status, 403, "members cannot create polls");
+const mk = (body) => post(s, admin, { action: "createPoll", name: "Board games", cadence: 0, dates: ["2026-12-09", "2026-12-20"], ...body });
+for (const [body, why] of [
+  [{ name: " " }, "no name"],
+  [{ cadence: 5 }, "bad cadence"],
+  [{ dates: [] }, "no days"],
+  [{ dates: ["2026-12-07"] }, "yesterday"],
+  [{ dates: ["2027-03-09"] }, "more than 90 days ahead"],
+  [{ cadence: 1, dates: ["2026-12-09", "2026-12-15"] }, "weekly but across two weeks"],
+  [{ cadence: 0, finalizeAt: { date: "2026-12-21", time: "18:00" } }, "finalization after the last day"],
+  [{ cadence: 1, dates: ["2026-12-10"], finalizeWeekly: { weekday: 7, time: "18:00" } }, "bad weekday"],
+]) {
+  r = await mk(body);
+  assert.equal(r.status, 400, why);
+}
+r = await mk({ dates: ["2026-12-20", "2026-12-09", "2026-12-09"], finalizeAt: { date: "2026-12-18", time: "18:00" }, notify: true });
+assert.equal(r.status, 200, r.json.error);
+const once = r.json;
+assert.match(once.url, new RegExp(`^/p/edem-kee/board-games-${once.pollId}$`));
+r = await mk({ name: "Fortnightly", cadence: 2, dates: ["2026-12-10", "2026-12-17"], finalizeWeekly: { weekday: 2, time: "12:00" } });
+assert.equal(r.status, 200, r.json.error);
+const biweekly = r.json.pollId;
+r = await get(s, admin, { view: "poll", id: biweekly });
+assert.deepEqual(r.json.poll.rounds.map((x) => x.dates), [["2026-12-10", "2026-12-17"], ["2026-12-24", "2026-12-31"]]);
+assert.deepEqual(r.json.poll.rounds.map((x) => x.finalizeOn), [{ date: "2026-12-09", time: "12:00" }, { date: "2026-12-23", time: "12:00" }]);
+const fortnight = s.peek().polls[biweekly];
+assert.equal(currentRound(fortnight, "2026-12-21"), 1);
+assert.deepEqual(roundDates(fortnight, 3), ["2027-01-21", "2027-01-28"]);
+ok("creating polls: owners and admins only; name, cadence (one time, 1–4 weeks), days within 90 days and one stretch, finalization; address /p/<creator>/<name>-<id>");
+
+r = await get(s, admin);
+assert.deepEqual(r.json.polls.map((p) => p.name).sort(), ["Board games", "Fortnightly", "Recording night"]);
+assert.equal(r.json.me.canCreate, true);
+r = await get(s, ana);
+assert.deepEqual(r.json.polls.map((p) => p.name), ["Recording night"], "only their polls");
+ok("each person's list holds only their polls; the admin's holds all");
+
+// ---------- invites ----------
+mail.sent.length = 0;
+r = await post(s, ben, { action: "invite", pollId: once.pollId, email: "cili@example.com" });
+assert.equal(r.status, 404, "not in that poll");
+r = await post(s, ana, { action: "invite", pollId: pid, email: "cili@example.com" });
+assert.equal(r.status, 403, "members cannot invite");
+r = await post(s, admin, { action: "invite", pollId: once.pollId, email: "not-an-email" });
+assert.equal(r.status, 400);
+r = await post(s, { ...admin, mailer: null }, { action: "invite", pollId: once.pollId, email: "cili@example.com" });
+assert.equal(r.status, 503, "no email set up");
+r = await post(s, admin, { action: "invite", pollId: once.pollId, email: " Cili@Example.com " });
+assert.equal(r.status, 200);
+assert.equal(r.json.emailed, 1);
+assert.equal(mail.sent.length, 1);
+assert.equal(mail.sent[0].to, "cili@example.com");
+assert.match(mail.sent[0].subject, /invited to “Board games”/);
+const token = /\/invite\/([\w-]+)/.exec(mail.sent[0].text)[1];
+assert.ok(token.length >= 30, "a long random token");
+assert.ok(!JSON.stringify(s.peek()).includes(token), "only a hash of the token is stored");
+r = await get(s, t0, { invite: token });
+assert.deepEqual(r.json.invite.status, "valid");
+assert.equal(r.json.invite.poll, "Board games");
+assert.equal(r.json.invite.email, "c•••@example.com");
+r = await post(s, t0, signinBody("dani", "Dani", { credential: "google:dani:Dani:dani@example.com", invite: token }));
+assert.equal(r.status, 403); assert.match(r.json.error, /sent to c•••@example\.com/);
+assert.equal(r.setCookie, undefined);
+r = await post(s, at("2026-12-08T12:16:00Z"), signinBody("cili", "Cili", { credential: "google:cili:Cili:cili@example.com", invite: token }));
+assert.equal(r.status, 410, "15 minutes later"); assert.match(r.json.error, /expired/);
+const cili = await as(s, at("2026-12-08T12:10:00Z"), "cili", "Cili", { credential: "google:cili:Cili:cili@example.com", invite: token });
+assert.equal(cili.goto, once.url);
+r = await post(s, at("2026-12-08T12:11:00Z"), signinBody("cili", "Cili", { credential: "google:cili:Cili:cili@example.com", invite: token }));
+assert.equal(r.status, 410); assert.match(r.json.error, /already been used/);
+r = await get(s, cili);
+assert.deepEqual(r.json.polls.map((p) => p.name), ["Board games"]);
+r = await post(s, admin, { action: "invite", pollId: once.pollId, email: "cili@example.com" });
+assert.equal(r.status, 400, "already in"); assert.match(r.json.error, /already in this poll/);
+ok("invites: owners only, by email, one use, 15 minutes, only for the Google account with that email; only a hash stored");
+
+// ---------- members and the owner's tools ----------
+r = await get(s, admin, { view: "poll", id: once.pollId });
+assert.deepEqual(r.json.poll.members.map((m) => [m.name, m.email, m.role]), [["Edem Kee", "admin-google-id@example.com", "owner"], ["Cili", "cili@example.com", "member"]]);
+r = await post(s, cili, { action: "vote", pollId: once.pollId, round: 0, human: HUMAN, slots: { "2026-12-09": ["20:00"] } });
+assert.equal(r.status, 200);
+r = await post(s, admin, { action: "removeMember", pollId: once.pollId, userId: ADMIN_KEY });
+assert.equal(r.status, 400, "a poll keeps an owner");
+r = await post(s, admin, { action: "removeMember", pollId: once.pollId, userId: key("cili") });
+assert.equal(r.status, 200);
+assert.equal(Object.keys(s.peek().polls[once.pollId].rounds["0"].responses).length, 0, "their answers go too");
+r = await get(s, cili, { view: "poll", id: once.pollId });
+assert.equal(r.status, 404, "no access until invited again");
+
+mail.sent.length = 0;
+r = await post(s, ana, { action: "sendEmail", pollId: pid, message: "hi" });
+assert.equal(r.status, 403, "members cannot email everyone");
+r = await post(s, admin, { action: "sendEmail", pollId: pid, subject: "Tonight", message: "Bring the mic.\nSee you!" });
+assert.equal(r.status, 200);
+assert.deepEqual(mail.sent.map((m) => m.to).sort(), ["admin-google-id@example.com", "ana-id@example.com", "ben-id@example.com"]);
+assert.equal(mail.sent[0].subject, "Tonight");
+assert.match(mail.sent[0].text, /Bring the mic\.\nSee you!/);
+assert.match(mail.sent[0].text, new RegExp(`https://poll\\.example/p/edem-kee/recording-night-${pid}`));
+assert.match(mail.sent[0].html, /<p[^>]*>Bring the mic\.<\/p>/);
+ok("owners see members with emails, remove members (answers too, never the last owner), and email everyone in the poll");
+
+mail.sent.length = 0;
+r = await post(s, ana, { action: "finalize", pollId: pid, round: thisRound.k, date: "2026-12-10", time: "20:00" });
+assert.equal(r.status, 403);
+r = await post(s, admin, { action: "updatePoll", pollId: pid, notify: true });
+r = await post(s, admin, { action: "finalize", pollId: pid, round: thisRound.k, date: "2026-12-10", time: "20:00" });
+assert.equal(r.status, 200);
+r = await get(s, ana, { view: "poll", id: pid });
+assert.deepEqual([r.json.poll.rounds[0].final.date, r.json.poll.rounds[0].final.time], ["2026-12-10", "20:00"]);
+assert.equal(mail.sent.length, 3, "everyone hears it is decided (emails on)");
+assert.match(mail.sent[0].subject, /Decided: Thursday 10 December, 20:00/);
+r = await post(s, admin, { action: "unfinalize", pollId: pid, round: thisRound.k });
+r = await get(s, ana, { view: "poll", id: pid });
+assert.equal(r.json.poll.rounds[0].final, null);
+r = await post(s, admin, { action: "updatePoll", pollId: pid, name: "Recording night ★", notify: false });
+r = await get(s, ana, { view: "poll", id: pid });
+assert.equal(r.json.poll.name, "Recording night ★");
+assert.equal(r.json.poll.notify, false);
+ok("the owner can make the leading slot final (email to all when on), undo it, rename, and switch emails on or off");
+
+// ---------- admin ----------
+r = await get(s, admin, { view: "admin" });
+assert.equal(r.status, 200);
+assert.deepEqual(r.json.templates, TEMPLATE_NAMES);
+const names = r.json.users.map((u) => u.name);
+assert.ok(["Ana", "Ben", "Cili", "Edem Kee", "Stranger"].every((x) => names.includes(x)));
+assert.equal(r.json.users.find((u) => u.name === "Edem Kee").admin, true);
+r = await post(s, ana, { action: "setRole", pollId: biweekly, userId: key("ana-id"), role: "owner" });
+assert.equal(r.status, 403, "only admins");
+r = await post(s, admin, { action: "setRole", pollId: biweekly, userId: key("ana-id"), role: "owner" });
+assert.equal(r.status, 200);
+r = await get(s, ana);
+assert.equal(r.json.me.canCreate, true, "owning a poll lets you create polls");
+r = await post(s, admin, { action: "setRole", pollId: biweekly, userId: "no-such-user", role: "member" });
 assert.equal(r.status, 404);
-assert.equal((await handle(s, "DELETE", null, ana)).status, 405);
-ok("bad input refused with clear statuses");
-
-// "can't make this week": an answer with no evenings, said out loud
-{
-  r = await handle(s, "POST", vote({ away: true, slots: {} }), ana);
-  assert.equal(r.status, 200);
-  const away = r.json.polls["2026-11-09"].responses[r.json.id];
-  assert.equal(away.away, true);
-  assert.deepEqual(away.slots, {});
-  r = await handle(s, "POST", vote({ slots: { "2026-11-12": ["19:00"] } }), ana);
-  assert.equal(r.status, 200);
-  assert.equal(r.json.polls["2026-11-09"].responses[r.json.id].away, undefined, "picking an evening drops away");
-  r = await handle(s, "POST", vote({ away: true, slots: { "2026-11-12": ["19:00"] } }), ana);
-  assert.equal(r.status, 400); assert.match(r.json.error, /not both/);
-  r = await handle(s, "POST", vote({ slots: {} }), ana);
-  assert.equal(r.status, 400); assert.match(r.json.error, /at least one evening/);
-  r = await handle(s, "POST", vote({ away: "yes", slots: {} }), ana);
-  assert.equal(r.status, 400, "away must be exactly true");
-  ok("“can't make this week” is its own answer; evenings and away never mix, and an empty answer is refused");
+r = await post(s, admin, { action: "removeMember", pollId: biweekly, userId: key("ana-id") });
+assert.equal(r.status, 200);
+r = await get(s, ana, { view: "poll", id: biweekly });
+assert.equal(r.status, 404);
+mail.sent.length = 0;
+for (const template of TEMPLATE_NAMES) {
+  r = await post(s, admin, { action: "testEmail", template });
+  assert.equal(r.status, 200, template);
 }
+assert.equal(mail.sent.length, TEMPLATE_NAMES.length);
+assert.ok(mail.sent.every((m) => m.to === "admin-google-id@example.com" && m.subject.startsWith("[Test]")));
+r = await post(s, admin, { action: "deleteUser", userId: ADMIN_KEY });
+assert.equal(r.status, 400, "not yourself");
+r = await post(s, admin, { action: "deleteUser", userId: key("ben-id") });
+assert.equal(r.status, 200);
+assert.ok(!JSON.stringify(s.peek()).includes("ben-id@example.com"), "their email is gone");
+assert.ok(!JSON.stringify(s.peek()).includes(key("ben-id")), "and every trace of their key: answers, memberships");
+r = await get(s, ben);
+assert.equal(r.status, 401, "their session ends");
+ok("admin: sees all users, assigns and removes roles, sends every template as a test to themselves, deletes a user completely");
 
-// the human check (Cloudflare Turnstile) on votes and removals
+// ---------- emails on their own ----------
 {
-  const before = structuredClone(s.peek());
-  for (const token of [undefined, "", "made-up-token"]) {
-    r = await handle(s, "POST", vote({ human: token, away: true, slots: {} }), ana);
-    assert.equal(r.status, 403);
-    assert.match(r.json.error, /human/);
+  const store = memoryStore();
+  const m = fakeMailer();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  const people = [];
+  for (const who of ["p1", "p2", "p3"]) {
+    const o = await as(store, at(T0), who, who.toUpperCase());
+    people.push(o);
   }
-  r = await handle(s, "POST", { action: "remove", weekStart: "2026-11-09", id: Object.keys(s.peek().polls["2026-11-09"].responses)[0] }, ana);
-  assert.equal(r.status, 403, "removing needs the human check too");
-  r = await handle(s, "POST", vote({ away: true, slots: {} }), { ...ana, verifyHuman: undefined });
-  assert.match(r.json.error, /not been set up/);
-  r = await handle(s, "POST", vote({ away: true, slots: {} }), { ...ana, verifyHuman: async () => ({ ok: false, reason: "unreachable" }) });
-  assert.equal(r.status, 503);
-  assert.deepEqual(s.peek(), before, "nothing was saved");
-  r = await handle(s, "GET", null, ana);
-  assert.equal(r.json.siteKey, "site-key-for-tests", "the page gets the public site key");
-  assert.ok(!JSON.stringify(r.json).includes(PW), "the password is never sent back");
-  ok("votes and removals need the human check; without it nothing is saved");
+  r = await post(store, boss, { action: "createPoll", name: "Pod", cadence: 0, dates: ["2026-12-10", "2026-12-11"], notify: true,
+    finalizeAt: { date: "2026-12-09", time: "18:00" } });
+  const pod = r.json.pollId;
+  for (const who of ["p1", "p2", "p3"]) await post(store, boss, { action: "setRole", pollId: pod, userId: key(who), role: "member" });
+  const tick = (iso) => runNotifications(store, { now: new Date(iso), tz: "Europe/Budapest", admins: [ADMIN_KEY], mailer: m, baseUrl: "https://poll.example" });
+  const sentTo = () => m.sent.map((x) => x.to.slice(0, 2)).sort();
+
+  await tick("2026-12-08T13:00:00Z");
+  assert.equal(m.sent.length, 0, "nothing due yet");
+  await post(store, people[0], { action: "vote", pollId: pod, round: 0, human: HUMAN, slots: { "2026-12-10": ["20:00", "21:30"] } });
+  await post(store, people[1], { action: "vote", pollId: pod, round: 0, human: HUMAN, slots: { "2026-12-10": ["21:30", "20:00"] } });
+
+  // Finalization at Wednesday 18:00 Budapest (17:00 UTC).
+  await tick("2026-12-09T16:50:00Z");
+  assert.equal(m.sent.length, 0);
+  await tick("2026-12-09T17:00:00Z");
+  assert.deepEqual(sentTo(), ["ad", "p1", "p2", "p3"], "everyone hears the decision");
+  assert.match(m.sent[0].subject, /Decided: Thursday 10 December, 20:00/);
+  assert.match(m.sent[0].text, /20:00 or 21:30/, "with the leading start times of that day");
+  assert.deepEqual(store.peek().polls[pod].rounds["0"].final, { date: "2026-12-10", time: "20:00", by: "auto", at: "2026-12-09T17:00:00.000Z" });
+  m.sent.length = 0;
+  await tick("2026-12-09T17:15:00Z");
+  assert.equal(m.sent.length, 0, "once only");
+
+  // A day before 20:00 Thursday (19:00 UTC): from Wednesday 19:00 UTC.
+  await tick("2026-12-09T18:45:00Z");
+  assert.equal(m.sent.length, 0);
+  await tick("2026-12-09T19:00:00Z");
+  assert.deepEqual(sentTo(), ["ad", "p1", "p2", "p3"]);
+  assert.match(m.sent[0].subject, /Coming up: Thursday 10 December at 20:00/);
+  m.sent.length = 0;
+  await tick("2026-12-09T19:15:00Z");
+  assert.equal(m.sent.length, 0, "once");
+  // 30 minutes before: 18:30 UTC Thursday; the 15-minute job catches it at 18:30 or 18:45.
+  await tick("2026-12-10T18:15:00Z");
+  assert.equal(m.sent.length, 0);
+  await tick("2026-12-10T18:30:00Z");
+  assert.deepEqual(sentTo(), ["ad", "p1", "p2", "p3"]);
+  assert.match(m.sent[0].subject, /Starting soon, at 20:00/);
+  m.sent.length = 0;
+  await tick("2026-12-10T18:45:00Z");
+  await tick("2026-12-10T19:00:00Z");
+  assert.equal(m.sent.length, 0, "once, and nothing after it starts");
+  ok("finalization at its time (email with the leading day's times), a reminder a day before and 30 minutes before, each once");
 }
 
-// three wrong passwords in a row time the connection out
 {
-  const attempts = memoryStore();
-  const when = (iso, client = "198.51.100.1") => ({ ...at(iso), attempts, client });
-  const tryPw = (password) => signin("lock-id", "Lock", { password });
-  assert.equal(MAX_TRIES, 3);
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T12:00:00Z"));
-  assert.equal(r.status, 403); assert.match(r.json.error, /2 tries left/);
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T12:01:00Z"));
-  assert.equal(r.status, 403); assert.match(r.json.error, /1 try left/);
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T12:02:00Z"));
-  assert.equal(r.status, 429); assert.match(r.json.error, new RegExp(`${LOCK_MINUTES} minutes`));
-  r = await handle(s, "POST", tryPw(PW), when("2026-11-10T12:10:00Z"));
-  assert.equal(r.status, 429, "even the right password waits"); assert.match(r.json.error, /Try again in 7 minutes/);
-  assert.equal(r.setCookie, undefined);
-  r = await handle(s, "POST", tryPw(PW), when("2026-11-10T12:10:00Z", "198.51.100.2"));
-  assert.equal(r.status, 200, "another connection is not affected");
-  const kept = JSON.stringify(attempts.peek());
-  assert.ok(!kept.includes("198.51.100"), "IP addresses are stored only as a hash");
-  r = await handle(s, "POST", tryPw(PW), when("2026-11-10T12:17:01Z"));
-  assert.equal(r.status, 200, "the timeout ends");
-  assert.deepEqual(attempts.peek().clients, {}, "a right password clears the count");
-  ok(`${MAX_TRIES} wrong passwords in a row: ${LOCK_MINUTES} minutes' wait, per connection, even for the right one`);
+  const store = memoryStore();
+  const m = fakeMailer();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  const a = await as(store, at(T0), "qa", "QA");
+  await as(store, at(T0), "qb", "QB");
+  r = await post(store, boss, { action: "createPoll", name: "Weekly", cadence: 1, dates: ["2026-12-12", "2026-12-13"], notify: true });
+  const wk = r.json.pollId;
+  for (const who of ["qa", "qb"]) await post(store, boss, { action: "setRole", pollId: wk, userId: key(who), role: "member" });
+  const tick = (iso, extra = {}) => runNotifications(store, { now: new Date(iso), tz: "Europe/Budapest", admins: [ADMIN_KEY], mailer: m, baseUrl: "", ...extra });
+  await tick(T0); // opens the rounds
+  await post(store, a, { action: "vote", pollId: wk, round: 0, human: HUMAN, slots: { "2026-12-13": ["19:00"] } });
+  const answeredAt = Date.parse(store.peek().polls[wk].rounds["0"].lastAnswerAt);
+  await tick(new Date(answeredAt + STALE_DAYS * 864e5 - 60e3).toISOString());
+  assert.equal(m.sent.filter((x) => /Still waiting/.test(x.subject)).length, 0, "not before 3 days without answers");
+  await tick(new Date(answeredAt + STALE_DAYS * 864e5).toISOString());
+  const nudges = m.sent.filter((x) => /Still waiting/.test(x.subject));
+  assert.deepEqual(nudges.map((x) => x.to).sort(), ["admin-google-id@example.com", "qb@example.com"], "only those without an answer");
+  assert.match(nudges[0].text, /Sunday 13 December, at 19:00/);
+  const before = m.sent.length;
+  await tick(new Date(answeredAt + (STALE_DAYS + 1) * 864e5).toISOString());
+  assert.equal(m.sent.filter((x) => /Still waiting/.test(x.subject)).length, nudges.length, "once per round");
+  assert.ok(m.sent.length >= before);
 
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T13:00:00Z"));
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T13:01:00Z"));
-  r = await handle(s, "POST", tryPw(PW), when("2026-11-10T13:02:00Z"));
-  assert.equal(r.status, 200);
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T13:03:00Z"));
-  assert.match(r.json.error, /2 tries left/, "a right password started the count again");
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T13:04:00Z"));
-  r = await handle(s, "POST", tryPw("nope"), when("2026-11-10T14:30:00Z"));
-  assert.equal(r.status, 403, "wrong passwords more than an hour apart do not add up");
-  assert.match(r.json.error, /2 tries left/);
-  ok("a right password or an hour's quiet starts the count again");
+  // Emails off: finalization still happens, nothing is sent.
+  m.sent.length = 0;
+  await post(store, boss, { action: "updatePoll", pollId: wk, notify: false, finalizeWeekly: { weekday: 5, time: "10:00" } });
+  await tick("2026-12-12T09:00:00Z");
+  assert.equal(m.sent.length, 0);
+  assert.deepEqual([store.peek().polls[wk].rounds["0"].final.date, store.peek().polls[wk].rounds["0"].final.time], ["2026-12-13", "19:00"]);
+  // The next week's round has its own finalization, a week later.
+  r = await get(store, a, { view: "poll", id: wk });
+  assert.deepEqual(r.json.poll.rounds[1].finalizeOn, { date: "2026-12-19", time: "10:00" });
+  ok(`a nudge after ${STALE_DAYS} days without answers to those who have not answered, once; with emails off, finalization still happens and nothing is sent`);
+}
+
+{
+  // A one-time poll is "past" after its last day and deleted a week later; people in no poll are forgotten after 30 days.
+  const store = memoryStore();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  await as(store, at(T0), "drifter", "Drifter");
+  r = await post(store, boss, { action: "createPoll", name: "Once", cadence: 0, dates: ["2026-12-09"] });
+  const onceId = r.json.pollId;
+  const later = async (iso) => get(store, await as(store, at(iso), ADMIN, "Edem"));
+  r = await later("2026-12-10T12:00:00Z");
+  assert.equal(r.json.polls.find((p) => p.id === onceId).past, true);
+  assert.equal(r.json.polls.find((p) => p.id === onceId).expiresOn, "2026-12-16");
+  r = await later("2026-12-16T12:00:00Z");
+  assert.ok(r.json.polls.some((p) => p.id === onceId), "kept for 7 days");
+  r = await later("2026-12-17T12:00:00Z");
+  assert.ok(!r.json.polls.some((p) => p.id === onceId), "then deleted");
+  assert.ok(store.peek().users[key("drifter")], "not yet forgotten");
+  await later("2027-01-09T12:00:00Z");
+  assert.equal(store.peek().users[key("drifter")], undefined, "forgotten after 30 days in no poll");
+  assert.ok(store.peek().users[ADMIN_KEY], "admins stay");
+  ok("one-time polls: past after the last day, deleted 7 days later; users in no poll forgotten after 30 days");
+}
+
+// ---------- session cookies, Mailgun ----------
+{
+  const ctx = { secret: SECRET, nowMs: 1_000_000 };
+  const cookie = cookieOf(sessionCookie({ key: "k", name: "Ana" }, ctx));
+  assert.deepEqual(readSession(cookie, ctx), { key: "k", name: "Ana" });
+  assert.deepEqual(readSession(`other=1; ${cookie}; x=y`, ctx), { key: "k", name: "Ana" });
+  assert.equal(readSession(cookie.replace(/.$/, (c) => (c === "A" ? "B" : "A")), ctx), null, "tampered");
+  assert.equal(readSession(cookie, { ...ctx, nowMs: ctx.nowMs + SESSION_HOURS * 3600e3 }), null, "expired");
+  assert.equal(readSession(cookie, { ...ctx, secret: "other" }), null, "another secret");
+  assert.notEqual(accountKey("same", "secret-a"), accountKey("same", "secret-b"));
+  ok("session cookies: signed, expiring, found among other cookies; account keys depend on the secret");
+}
+{
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push({ url, init, form: Object.fromEntries(init.body) }); return { ok: true }; };
+  const mg = mailgunMailer({ apiKey: "key-123", domain: "sandbox1.mailgun.org", region: "eu", fetchImpl });
+  await mg.send({ to: "a@example.com", subject: "S", text: "T", html: "<p>T</p>" });
+  assert.equal(calls[0].url, "https://api.eu.mailgun.net/v3/sandbox1.mailgun.org/messages");
+  assert.equal(calls[0].init.headers.authorization, "Basic " + Buffer.from("api:key-123").toString("base64"));
+  assert.deepEqual(calls[0].form, { from: "Recording night <postmaster@sandbox1.mailgun.org>", to: "a@example.com", subject: "S", text: "T", html: "<p>T</p>" });
+  assert.equal(mailgunMailer({ apiKey: "k" }), null, "no domain: email off");
+  const us = mailgunMailer({ apiKey: "k", domain: "d", fetchImpl });
+  await us.send({ to: "b@example.com", subject: "S", text: "T" });
+  assert.match(calls[1].url, /^https:\/\/api\.mailgun\.net\//);
+  const failing = mailgunMailer({ apiKey: "k", domain: "d", fetchImpl: async () => ({ ok: false, status: 401, text: async () => "Forbidden" }) });
+  const res = await sendEach(failing, ["x@example.com", "x@example.com", ""], () => ({ subject: "S", text: "T" }));
+  assert.equal(res.failed.length, 1, "one try per distinct address");
+  assert.match(res.failed[0].error, /401/);
+  ok("Mailgun: the right region, auth and fields; one message per address; failures reported, never thrown");
 }
 
 // the Turnstile verifier itself, with a pretend Cloudflare
@@ -326,14 +541,15 @@ ok("bad input refused with clear statuses");
   const token = (claims = {}, { key = privateKey, kid = "k1", alg = "RS256" } = {}) => {
     const head = b64({ alg, kid, typ: "JWT" });
     const body = b64({ iss: "https://accounts.google.com", aud: CLIENT, sub: "1234567890", name: "  Ana   Kovács ",
-      email: "ana@example.com", picture: "https://example.com/a.png", iat: NOW - 10, exp: NOW + 3600, ...claims });
+      email: "Ana@Example.com", email_verified: true, picture: "https://example.com/a.png", iat: NOW - 10, exp: NOW + 3600, ...claims });
     const sig = createSign("RSA-SHA256").update(`${head}.${body}`).sign(key).toString("base64url");
     return `${head}.${body}.${sig}`;
   };
   let fetches = 0;
   const google = (keys = [jwk]) => async () => { fetches++; return { json: async () => ({ keys }) }; };
   const v = googleVerifier({ clientId: CLIENT, fetchImpl: google(), now: () => NOW * 1000 });
-  assert.deepEqual(await v(token()), { ok: true, sub: "1234567890", name: "Ana Kovács" }, "only the id and the name come out; the email is dropped");
+  assert.deepEqual(await v(token()), { ok: true, sub: "1234567890", name: "Ana Kovács", email: "ana@example.com" }, "the id, the name and the verified email; nothing else");
+  assert.equal((await v(token({ email_verified: false }))).email, null, "an unverified email is not used");
   assert.equal((await v(token({ aud: "someone-elses-app" }))).reason, "wrong-audience");
   assert.equal((await v(token({ iss: "https://evil.example" }))).reason, "wrong-issuer");
   assert.equal((await v(token({ exp: NOW - 120 }))).reason, "expired");
@@ -349,47 +565,21 @@ ok("bad input refused with clear statuses");
   assert.equal((await googleVerifier({ fetchImpl: google(), now: () => NOW * 1000 })(token())).reason, "not-configured");
   const down = googleVerifier({ clientId: CLIENT, fetchImpl: async () => { throw new Error("offline"); }, now: () => NOW * 1000 });
   assert.equal((await down(token())).reason, "unreachable");
-  ok("the Google verifier checks signature, issuer, audience and expiry, and keeps only the id and the name");
+  ok("the Google verifier checks signature, issuer, audience and expiry, and keeps only the id, the name and a verified email");
 }
 
-// the session cookie itself
+
+// concurrent save: the first two writes lose the race, the third wins
 {
-  const ctx = { secret: SECRET, password: PW, nowMs: 1_000_000 };
-  const cookie = cookieOf(sessionCookie({ key: "k", name: "Ana" }, ctx));
-  assert.deepEqual(readSession(cookie, ctx), { key: "k", name: "Ana" });
-  assert.deepEqual(readSession(`other=1; ${cookie}; x=y`, ctx), { key: "k", name: "Ana" }, "found among other cookies");
-  assert.equal(readSession(cookie + ".x", ctx), null);
-  assert.equal(readSession("", ctx), null);
-  assert.equal(readSession(cookie, { ...ctx, nowMs: ctx.nowMs + SESSION_HOURS * 3600e3 }), null);
-  assert.notEqual(accountKey("same", "secret-a"), accountKey("same", "secret-b"), "keys mean nothing without the secret");
-  assert.equal(accountKey("same", SECRET), accountKey("same", SECRET));
-  ok("session cookies: signed, expiring, found among other cookies; account keys depend on the secret");
+  const store = memoryStore();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  store.failTimes(2);
+  r = await post(store, boss, { action: "createPoll", name: "Race", cadence: 0, dates: ["2026-12-09"] });
+  assert.equal(r.status, 200);
+  store.failTimes(99);
+  r = await post(store, boss, { action: "createPoll", name: "Race 2", cadence: 0, dates: ["2026-12-09"] });
+  assert.equal(r.status, 409);
+  ok("clashing saves are retried, then given up with 409");
 }
-
-// concurrent save: first two writes lose the race, third wins
-s.failTimes(2);
-const bea = await as(s, tue, "bea-id", "Bea");
-r = await handle(s, "POST", vote({ weekStart: "2026-11-16", slots: { "2026-11-18": ["20:00"] } }), bea);
-assert.equal(r.status, 200);
-s.failTimes(99);
-r = await handle(s, "POST", vote({ weekStart: "2026-11-16", away: true, slots: {} }), ana);
-assert.equal(r.status, 409);
-s.failTimes(0);
-ok("retries on a clashing save, gives up cleanly");
-
-// rolling purge
-const late = (iso) => as(s, at(iso), "ana-id", "Ana"); // signed in at that moment
-r = await handle(s, "GET", null, await late("2026-11-15T22:30:00Z")); // Sunday 23:30 in Budapest
-assert.ok(r.json.polls["2026-11-09"], "still there on Sunday night");
-r = await handle(s, "GET", null, await late("2026-11-15T23:30:00Z")); // Monday 00:30 in Budapest
-assert.deepEqual(Object.keys(r.json.polls), ["2026-11-16"]);
-assert.deepEqual(r.json.weeks, { this: "2026-11-16", next: "2026-11-23" });
-assert.deepEqual(Object.keys(s.peek().polls), ["2026-11-16"]);
-assert.equal(Object.values(r.json.polls["2026-11-16"].responses)[0].name, "Bea");
-ok("past week purged from the file on Monday; next week's poll becomes this week's with its answers");
-
-r = await handle(s, "GET", null, await late("2026-12-01T12:00:00Z"));
-assert.deepEqual(r.json.polls, {});
-ok("everything old is gone later");
 
 console.log("\nall", n, "checks passed");

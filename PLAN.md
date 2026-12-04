@@ -24,3 +24,11 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 18 | Highlight start times other than 19:00 and 20:00 in the results | done | v0.7.0; owner request 2026-12-04 |
 | 19 | Sign in with Google, on top of the password | done | v0.7.0; owner request 2026-12-04: Google's own button, required, anyone may sign in but sees nothing without the password, only the name used, no user data kept, owner can change anything, others only their own |
 | 20 | "Clear my answers for this week" button | done | v0.7.0; owner request 2026-12-04 |
+| 21 | Remove the poll password | done | v0.8.0; owner chose this 2026-12-04: access now comes from invites and membership |
+| 22 | Several polls: one-time or every 1-4 weeks, days up to 90 days ahead, a name, own address per poll; list with Active/Past and a filter; back link | done | v0.8.0; owner request 2026-12-04 |
+| 23 | Email invites: one use, 15 minutes, only for the invited Google address; owners remove people | done | v0.8.0 |
+| 24 | Emails through Mailgun (sandbox): owner's message to all, 3-day nudge, "Decided", 24 hours and 30 minutes before; on/off per poll | done | v0.8.0; the job runs every 15 minutes (owner's choice) |
+| 25 | "Make final" for owners; automatic decision at a set time (weekly for repeating polls) | done | v0.8.0 |
+| 26 | Admin dashboard: users, delete a user, add to polls as member or owner, remove, test emails | done | v0.8.0; the owner is the admin (`ADMIN_KEYS`, falls back to `POLL_OWNER_KEYS`) |
+| 27 | Own email domain in Mailgun, for more than 5 people | open | settings only (`MAILGUN_DOMAIN`), no code change |
+| 28 | Change a poll's days or cadence after creating it | open | idea from 2026-12-04; fixed after creation for now |

@@ -1,26 +1,36 @@
 # Architecture
 
-A static page, one serverless function and one JSON document. No framework, no build step for the page, no database, no user list.
+Static pages, two serverless functions (the API and a 15-minute email job) and one JSON document. No framework, no build step for the pages, no database.
 
 ```mermaid
 flowchart LR
   subgraph Browser
-    page["public/index.html + app.js + style.css"]
+    page["public/index.html + js/*.mjs + style.css<br/>routes: / · /p/… · /new · /admin · /invite/…"]
     cookie[("session cookie<br/>name, account key, expiry<br/>(signed, HttpOnly)")]
     page --- cookie
   end
 
   subgraph Netlify
-    static["Static hosting<br/>(public/)"]
+    static["Static hosting (public/)<br/>netlify.toml: page routes → index.html"]
     fn["Function /api/poll<br/>netlify/functions/poll.mjs"]
-    core["Poll rules<br/>src/poll-core.mjs"]
-    sess["Sessions<br/>src/session.mjs"]
-    blobs[("Netlify Blobs<br/>store podcast-poll<br/>polls.json, attempts.json")]
-    env["Environment<br/>POLL_PASSWORD, SESSION_SECRET,<br/>GOOGLE_CLIENT_ID, POLL_OWNER_KEYS,<br/>TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY, POLL_TZ"]
+    job["Scheduled function, every 15 min<br/>netlify/functions/notify.mjs"]
+    lib["netlify/lib/blob-store.mjs<br/>store + settings"]
+    core["API rules<br/>src/poll-core.mjs"]
+    notify["Email job rules<br/>src/notify.mjs"]
+    model["Data model<br/>src/model.mjs, src/time.mjs"]
+    mail["src/mailer.mjs + src/emails.mjs"]
+    blobs[("Netlify Blobs<br/>store podcast-poll<br/>polls.json")]
+    env["Environment<br/>SESSION_SECRET, GOOGLE_CLIENT_ID, ADMIN_KEYS,<br/>TURNSTILE_*, MAILGUN_*, MAIL_FROM, SITE_URL, POLL_TZ"]
+    fn --> lib
+    job --> lib
     fn --> core
-    core --> sess
-    fn --> blobs
-    env -.-> fn
+    job --> notify
+    core --> model
+    notify --> model
+    core --> mail
+    notify --> mail
+    lib --> blobs
+    env -.-> lib
   end
 
   subgraph Google
@@ -33,64 +43,72 @@ flowchart LR
     verify["siteverify"]
   end
 
-  page -- "GET page" --> static
-  page -- "GET / POST JSON + cookie<br/>(sign-in, creates, votes and removals carry a token)" --> fn
+  mailgun["Mailgun HTTP API<br/>(sandbox domain)"]
+
+  page -- "GET pages" --> static
+  page -- "GET / POST JSON + cookie" --> fn
   page -- "sign-in button, ID token" --> gsi
-  page -- "loads widget, gets token" --> widget
-  fn -- "checks the ID token<br/>src/google.mjs" --> jwks
-  fn -- "confirms token<br/>src/turnstile.mjs" --> verify
+  page -- "widget, token" --> widget
+  fn -- "checks the ID token (src/google.mjs)" --> jwks
+  fn -- "confirms token (src/turnstile.mjs)" --> verify
+  mail -- "one message per recipient" --> mailgun
 
   subgraph Local["Local and CI"]
-    dev["dev-server.mjs"] --> core
-    dev --> file[("data/polls.json, data/attempts.json")]
-    tests["test/core.test.mjs<br/>test/browser.test.mjs"] --> core
+    dev["dev-server.mjs<br/>(POST /__tick runs the job)"] --> core
+    dev --> notify
+    dev --> file[("data/polls.json")]
+    tests["test/core.test.mjs<br/>test/browser.test.mjs<br/>(stand-ins: Google, Cloudflare, Mailgun)"] --> core
     tests --> dev
   end
 ```
 
 ## Components
 
-- **Page** (`public/`): plain HTML, CSS and JavaScript. Without a session it shows only the sign-in screen: Google's sign-in button (loaded from Google) and the poll's password, sent together with a human-check token; on success the page reloads. With a session it renders the week, the form ("Answering as …"), the results and the answers, with Edit and Remove only where allowed and "Clear my answers for this week"; it polls the server every 30 seconds and when the tab comes back into view, and goes back to the sign-in screen if the session has ended. It keeps nothing about the visitor in browser storage. It renders Cloudflare's Turnstile widget (invisible unless a click is needed) with the site key it is given, sends a fresh token with every sign-in, create, vote or removal, and starts a new check only when the next action needs one.
-- **Function** (`netlify/functions/poll.mjs`): a thin wrapper. Reads the body, the Cookie and Content-Type headers and the client IP (`context.ip`), wraps the two Netlify Blobs documents in `{ read, write }` stores with three retries per call, passes the settings and the Google and Turnstile verifiers to the core, sets the cookie the core returns, and turns failures into a 503. The Google verifier is kept while the function stays warm, so Google's keys are not fetched on every request.
-- **Google sign-in** (`src/google.mjs`): checks a Google ID token without a library: RS256 signature against Google's published keys (cached for an hour, refetched for an unknown key id), issuer, audience (`GOOGLE_CLIENT_ID`) and expiry. Returns only the account ID and the display name.
-- **Sessions** (`src/session.mjs`): the account key (HMAC of the Google account ID with `SESSION_SECRET`), and the session cookie: `{ key, name, expiry }`, base64url, HMAC-signed with a key derived from `SESSION_SECRET` and the password; HttpOnly, Secure, SameSite=Strict, no Max-Age; refused after 12 hours.
-- **Human check** (`src/turnstile.mjs`): asks Cloudflare's siteverify whether a token is good, with the secret key and the client IP; fails closed.
-- **Poll rules** (`src/poll-core.mjs`): every rule, with no Netlify imports. Signing in passes the gate: timeout, human check, Google, password (wrong passwords counted in the attempts document). Everything else needs a valid session cookie (401 and no data without one); creates, votes and removals also need the human check. Works out "today" and the weeks in the configured time zone, purges ended weeks, applies actions with the ownership rules (your own answer, or anyone's for an owner), returns a view without account keys, and saves conditionally (etag), re-reading and retrying up to six times on a clash.
-- **Local server** (`dev-server.mjs`): serves `public/` and `/api/poll` with the same core and a file store. `FAKE_NOW` fixes the date and `DATA_FILE` moves the data file; `GOOGLE_JWKS_URL` and `TURNSTILE_VERIFY_URL` point the checks at the browser test's stand-ins.
+- **Pages** (`public/`): one `index.html` for every address; `js/main.mjs` reads the address and draws a screen: sign-in (`signin.mjs`, also for `/invite/<token>`), the poll list (`home.mjs`), a poll (`poll.mjs`, with the owner's panel), creating a poll (`create.mjs`) and the admin page (`admin.mjs`). `api.mjs` talks to `/api/poll`, `human.mjs` runs the Turnstile states, `chrome.mjs` the header and messages, `dom.mjs` small helpers. Nothing is kept in browser storage.
+- **API function** (`netlify/functions/poll.mjs`): a thin wrapper: reads the body, Cookie and Content-Type headers, the query string and the client IP, and passes them with the store and settings (`netlify/lib/blob-store.mjs`, three retries per Blobs call) to the core.
+- **Email job** (`netlify/functions/notify.mjs`): Netlify Scheduled Function, `*/15 * * * *`, published site only (30-second limit). Calls `runNotifications`.
+- **API rules** (`src/poll-core.mjs`): sign-in (human check, Google with a verified email, an optional invite), sessions, the views (home, poll, admin) and every action with its role check. Saves conditionally (etag), retrying on a clash, and sends emails after a successful save.
+- **Data model** (`src/model.mjs`): the shape below, migration from v1, rounds of repeating polls, tallies (ties to the earliest slot), roles, expiry and purging. **Time** (`src/time.mjs`): dates in the poll's time zone, `zonedToUtc` for reminders.
+- **Email job rules** (`src/notify.mjs`): for each poll's current and next round, the automatic decision, the 3-day nudge, "Decided", 24 hours and 30 minutes before. Marks each email as sent and saves, then sends, so a retry never sends twice.
+- **Email** (`src/mailer.mjs`: Mailgun's messages API, US or EU, Basic auth, 10-second timeout; `src/emails.mjs`: the templates, text and escaped HTML).
+- **Google sign-in** (`src/google.mjs`): RS256 signature against Google's keys (cached an hour), issuer, audience, expiry; returns the ID, the name and the email if verified.
+- **Sessions** (`src/session.mjs`): account key = HMAC(Google ID, `SESSION_SECRET`); cookie `{ key, name, expiry }` signed with HMAC(`SESSION_SECRET`, "session|v2"); HttpOnly, Secure, SameSite=Strict; 12 hours.
+- **Human check** (`src/turnstile.mjs`): Cloudflare siteverify; fails closed.
+- **Local server** (`dev-server.mjs`): serves `public/` (index.html for page addresses) and `/api/poll` with a file store. `FAKE_NOW`, `DATA_FILE`, `GOOGLE_JWKS_URL`, `TURNSTILE_VERIFY_URL`, `MAILGUN_API_BASE` and `DEV_TICK` serve the tests.
 
 ## Endpoint: `/api/poll`
 
-- Every POST must be JSON (`415` otherwise).
-- Without a valid session: `401 { error, signin: { clientId, siteKey } }` for everything except signing in and out. If the password, `SESSION_SECRET` or `GOOGLE_CLIENT_ID` is missing: `403 { error, signin }`.
-- `POST { action: "signin", credential, password, human }`: `credential` is Google's ID token, `human` the Turnstile token. Passes the gate: timeout (`429`), human check (`403`, `503`), Google (`401`, `503`), password (`403`, or `429` on the third wrong one in a row). Success: `200 { ok: true }` and a `Set-Cookie` with the session.
-- `POST { action: "signout" }`: clears the cookie.
-- `GET` with a session: `{ today, weeks: { this, next }, polls, me: { name, owner, key }, siteKey }`. Each answer in `polls` is `{ id, name, slots, away?, updatedAt, mine, editable }`; account keys of others are never sent.
-- `POST` with a session (all carry `human`, the Turnstile token: `403`, or `503` if Cloudflare did not answer); the answer is the same shape as GET, plus `id` after a vote:
-  - `create` `{ week: "this" | "next" }`: creates the poll if missing.
-  - `vote` `{ weekStart, id?, slots: { "YYYY-MM-DD": ["HH:MM", …] }, away? }`: changes the answer named by `id` (yours, or anyone's for an owner), else your own answer, else adds one. The name comes from the session. Either some slots or `away: true` ("Can't make this week"), never both or neither. Someone else's answer: `403`.
-  - `remove` `{ weekStart, id }`: removes your own answer (anyone's for an owner). Someone else's: `403`.
-- Errors: `400` bad input, `401` no session or Google not confirmed, `403` wrong password, failed human check, someone else's answer, or not set up, `404` poll gone, `405` other methods, `409` repeated save clash, `415` not JSON, `429` timed out after wrong passwords, `503` storage, Google or Cloudflare did not answer.
+- Every POST must be JSON (`415` otherwise). Without a session: `401 { error, signin }`, except signing in and out and the invite preview. Not set up (`SESSION_SECRET` or `GOOGLE_CLIENT_ID` missing): `403`.
+- `GET ?invite=<token>`: `{ invite: { status, pollName, by, email (masked) } }`.
+- `POST signin { credential, human, invite? }` → cookie, `{ ok, goto? }`. `POST signout`.
+- `GET` → home: `{ today, emailReady, me, polls: [{ id, url, name, cadence, role, past, expiresOn, next }] }`.
+- `GET ?view=poll&id=` → `{ today, me, poll: { …, rounds: [{ k, start, end, dates, responses, final, finalizeOn, leaders }], members?, invites? }, siteKey, emailReady, pollCount }`. Others' account keys are never sent, only `mine` and `editable`.
+- `GET ?view=admin` (admins) → `{ me, users, polls, emailReady, templates }`.
+- Actions (`POST { action, … }`): `vote`, `removeAnswer` (with `human`); `createPoll`, `updatePoll`, `deletePoll`, `finalize`, `unfinalize`, `invite`, `removeMember`, `sendEmail` (owners); `setRole`, `deleteUser`, `testEmail` (admins). Emailing actions add `emailed`, `emailFailed`, `emailError`.
+- Errors: `400` bad input, `401` no session or Google, `403` not allowed or failed human check, `404` not found (also for polls you are not in), `409` clash, `410` invite used or expired, `415` not JSON, `503` a service did not answer.
 
 ## Data
 
 One document, `polls.json`:
 
 ```json
-{ "polls": { "2026-11-23": { "weekStart": "2026-11-23", "createdAt": "…",
-  "responses": { "<uuid>": { "id": "<uuid>", "name": "Ana", "owner": "<account key>", "slots": { "2026-11-25": ["19:00"] }, "updatedAt": "…" },
-                 "<uuid>": { "id": "<uuid>", "name": "Ben", "owner": "<account key>", "slots": {}, "away": true, "updatedAt": "…" } } } } }
+{ "version": 2,
+  "users":   { "<account key>": { "id": "<account key>", "email": "ana@…", "name": "Ana", "createdAt": "…", "lastSeen": "…" } },
+  "polls":   { "<id>": { "id": "k3x9qa", "slug": "recording-night", "ownerSlug": "edem", "name": "Recording night",
+                         "createdBy": "<key>", "createdAt": "…", "cadence": 1, "dates": ["2026-11-09", …], "anchor": "2026-11-09",
+                         "members": { "<key>": "owner" | "member" }, "notify": true,
+                         "finalizeAt": { "date", "time" } | null, "finalizeWeekly": { "weekday", "time" } | null,
+                         "rounds": { "0": { "openedAt", "lastAnswerAt", "responses": { "<id>": { "id", "name", "owner", "slots", "away?", "updatedAt" } },
+                                            "final": { "date", "time", "by", "at" } | null, "sent": { … } } } } },
+  "invites": { "<sha256 of token>": { "pollId", "email", "by", "createdAt", "expiresAt", "usedAt?" } } }
 ```
 
-`owner` is the account key: a keyed one-way hash of the Google account ID, meaningless without `SESSION_SECRET`. Answers from before v0.7.0 have no `owner`; only owners can change or remove them.
-
-A second document, `attempts.json`, holds the wrong-password counts: `{ "clients": { "<hash of IP>": { "fails": 2, "last": "…", "until": "…" } } }`. Entries are tidied away once their count has lapsed and any timeout is over.
-
-Weeks whose Sunday has passed are removed, and the document saved, the next time anyone loads the page or acts.
+Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first round's days plus k × N weeks. Purged on every load: one-time polls 7 days after their last day, rounds that are over, invites a day after expiry, users in no poll after 30 days (never admins). Version 1 data (v0.7.0 and before) is migrated on load.
 
 ## Delivery
 
-- Pull request → **CI** (`.github/workflows/ci.yml`): core tests, script parse check, version check, browser walkthrough (with stand-ins for Google, and for Cloudflare in the journeys).
-- Merge to `main` → **Netlify** builds and deploys; the **Tag version** workflow tags `vX.Y.Z` from `VERSION` with the changelog entry.
+- Pull request → **CI** (`.github/workflows/ci.yml`): core tests, parse check, version check, browser walkthrough (stand-ins for Google, Mailgun and, in the journeys, Cloudflare).
+- Merge to `main` → **Netlify** builds and deploys (and schedules the email job); the **Tag version** workflow tags `vX.Y.Z`.
 
 ## Changes
 
@@ -101,4 +119,5 @@ Weeks whose Sunday has passed are removed, and the document saved, the next time
 - v0.4.1: browser walkthrough in CI; `DATA_FILE` for the local server.
 - v0.5.0: Cloudflare Turnstile human check (`src/turnstile.mjs`); the gate in the core; `attempts.json` for the wrong-password timeout.
 - v0.6.0: the human check also guards `create`; the widget's container moved outside the answer form.
-- v0.7.0: Google sign-in (`src/google.mjs`) and sessions (`src/session.mjs`); nothing without a session; the gate moved to signing in; answers owned by account keys, owners via `POLL_OWNER_KEYS`; no browser storage; the page's human-check states and `#humanNote`; `away` answers.
+- v0.7.0: Google sign-in (`src/google.mjs`) and sessions (`src/session.mjs`); nothing without a session; answers owned by account keys; `away` answers.
+- v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.

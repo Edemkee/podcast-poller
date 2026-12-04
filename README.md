@@ -1,139 +1,159 @@
 # Recording night
 
-A weekly poll for picking the podcast recording evening. One page, one small
-server function, one JSON file of data.
+Polls for picking a recording evening: weekly, every few weeks, or one-off. People
+sign in with Google; owners invite them by email, and the site emails reminders.
+Static pages, two small server functions, one JSON file of data.
 
 Live at https://podcast-poller.netlify.app/
 
-## Put it online (free Netlify account, about 10 minutes)
+## Put it online (free Netlify account)
 
-The site needs Netlify to install one package and bundle the function, so deploy
+The site needs Netlify to install one package and bundle the functions, so deploy
 it from a Git repository rather than by dragging the folder into the browser.
 
 1. Create a free account at github.com and a free account at netlify.com
    (you can sign up to Netlify with the GitHub account).
-2. On GitHub, create a new repository (private is fine) and upload the contents
-   of this folder: "Add file" > "Upload files", drag everything in, commit.
-   Keep the folder structure (`public/`, `netlify/`, `src/`, `netlify.toml`,
-   `package.json`).
+2. Put this folder in a GitHub repository, keeping its structure (`public/`,
+   `netlify/`, `src/`, `netlify.toml`, `package.json`).
 3. On Netlify: "Add new project" > "Import an existing project" > GitHub >
    pick the repository. Leave the build settings as they are (they are read
-   from `netlify.toml`) and deploy.
-4. In Netlify, add the environment variable `POLL_PASSWORD` with the poll's
-   password, which people type once when they sign in (Project configuration >
-   Environment variables). Add `SESSION_SECRET` too: a long random string that
-   signs the sign-in cookies (for example 40 letters and digits from a password
-   generator). Both are secret.
-5. Set up the human check (free): at dash.cloudflare.com (a free Cloudflare
-   account is enough, no domain needed) open Turnstile > "Add widget", give it
-   a name, add your `…netlify.app` hostname, leave the mode on "Managed", and
-   create it. Copy the two keys into Netlify's environment variables:
-   `TURNSTILE_SITE_KEY` (the site key) and `TURNSTILE_SECRET_KEY` (the secret
-   key), then redeploy. Without them no poll can be created and every answer
-   is refused.
-6. Set up "Sign in with Google" (free): at console.cloud.google.com create a
-   project, then open "Google Auth Platform" (or "APIs & Services > OAuth
-   consent screen"), give the app a name and a support email, choose
-   "External", and publish it ("In production"; the basic sign-in needs no
+   from `netlify.toml`).
+4. Add the environment variables below (Project configuration > Environment
+   variables) **before** the deploy that needs them: a changed variable only
+   takes effect at the next deploy, and every deploy costs credits.
+   - `SESSION_SECRET`: a long random string that signs the sign-in cookies
+     (for example 40 letters and digits from a password generator). Secret.
+5. Human check (free): at dash.cloudflare.com open Turnstile > "Add widget",
+   add your `…netlify.app` hostname, leave the mode on "Managed", and create
+   it. Copy the keys into `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`.
+6. "Sign in with Google" (free): at console.cloud.google.com create a project,
+   open "Google Auth Platform", give the app a name and a support email, choose
+   "External" and publish it ("In production"; the basic sign-in needs no
    review). Then "Clients" > "Create client" > "Web application", and under
-   "Authorized JavaScript origins" add `https://podcast-poller.netlify.app`
-   (your site's address). No redirect URI is needed. Copy the Client ID into
-   Netlify as `GOOGLE_CLIENT_ID`, then redeploy.
-7. Open the site, sign in with Google and the password, and open "Account key"
-   at the bottom of the page. Put that key into Netlify as `POLL_OWNER_KEYS`
-   and redeploy: that makes you the owner, who can change or remove anyone's
-   answer.
-8. Create this week's poll and share the link together with the password.
+   "Authorized JavaScript origins" add your site's address. Copy the Client ID
+   into `GOOGLE_CLIENT_ID`.
+7. Email (free, Mailgun), see "Email" below.
+8. Deploy, open the site, sign in, and copy the "Account key" shown at the
+   bottom of the page into `ADMIN_KEYS`. That makes you the admin. (An existing
+   `POLL_OWNER_KEYS` does the same job, so a site set up before v0.8.0 needs no
+   change here.) This one setting needs one more deploy; after it, adding
+   people never needs a deploy.
 
-If you prefer the command line: `npm install`, then `npx netlify-cli deploy --prod`.
+## Email (Mailgun)
 
-## Each week
+The site sends invites, reminders and the owner's messages through Mailgun's
+HTTP API. Without Mailgun everything else works, but invites cannot be sent
+and no reminders go out.
 
-Open the page, choose "This week" or "Next week" and press "Create poll".
-The link stays the same every week. On Monday, the poll you made as "next week"
-becomes "this week" with its answers intact, and the week that just ended is
-deleted from the data file.
+1. Sign up at mailgun.com (the free plan). Mailgun gives you a sandbox domain,
+   `sandbox….mailgun.org`, under Send > Sending > Domains.
+2. A sandbox domain only delivers to up to 5 **authorized recipients**. On the
+   sandbox domain's page add each person's address (the Gmail address they
+   sign in with). Each of them gets an email from Mailgun and must click
+   "I agree" before anything reaches them. Use your own address too: test
+   emails and the admin's copies go there.
+3. Create a sending API key (the account menu > API Security, or the
+   domain's "Sending keys"). Put it into Netlify as `MAILGUN_API_KEY`
+   (secret), and the sandbox domain as `MAILGUN_DOMAIN`.
+4. If the domain is in Mailgun's EU region, also set `MAILGUN_REGION=eu`.
+5. Optionally set `MAIL_FROM`, e.g. `Recording night <postmaster@sandbox….mailgun.org>`
+   (the default). Sandbox mail may land in spam at first; marking it "Not spam" helps.
+6. In the site, open Admin > "Send a test email" to check it works.
+
+To invite more than 5 people, add your own domain to Mailgun instead of the
+sandbox (it needs DNS records) and change `MAILGUN_DOMAIN`; that is a settings
+change, not a code change.
+
+## Using it
+
+- **Your polls**: after signing in you see the polls you are in, with an
+  Active/Past switch and a filter by name or address. If you are in just one
+  poll and cannot create polls, it opens straight away. A poll's address (`/p/<creator>/<name>-<id>`)
+  always opens that poll.
+- **Creating a poll** (the admin, and anyone who owns a poll): name, how often
+  (once, or every 1, 2, 3 or 4 weeks), and the days, from today up to 90 days
+  ahead (for a repeating poll, within one week). Optionally: decide
+  automatically at a given day and time, and send emails.
+- **Inviting**: on the poll's page, "Send invite" emails a link that works
+  once, for 15 minutes, and only for the Google account with that address.
+  Owners can remove people; their answers go with them.
+- **Answering**: tick evenings (or "Can't make this week") and submit. One
+  answer per person per round; owners can change or remove anyone's.
+- **Deciding**: owners can press "Make final" on a leading evening, or let the
+  poll decide automatically. Ties go to the earliest evening.
+- **Emails** (when the owner turns them on for the poll): a nudge after 3 days
+  without new answers to those who have not answered (once per round); "Decided"
+  when the evening is final; a reminder 24 hours before, and another 30
+  minutes before. Owners can also email everyone in the poll.
+- **Admin** (`/admin`): every user and their polls; add people to polls as
+  member or owner, remove them, delete a user and everything about them, and
+  send yourself a test of any email.
+
+Repeating polls start a new round automatically: the same days, N weeks later.
+One-off polls move to "Past" after their last day and are deleted 7 days later.
+People who are in no poll are forgotten after 30 days.
 
 ## Where the data lives
 
 Everything is one JSON document, `polls.json`, in the site's Netlify Blobs store
-`podcast-poll` (Netlify dashboard > your project > Blobs). Netlify's own disk is
-read-only for a running site, so Blobs is the closest thing to a flat file there.
-It survives redeploys. Next to it, `attempts.json` counts wrong passwords per
-connection (as a hash of the IP address) for the timeout.
+`podcast-poll` (Netlify dashboard > your project > Blobs). It survives redeploys.
 
-What is kept about people: with each answer, the Google display name and an
-account key, a one-way hash of the Google account ID that means nothing without
-`SESSION_SECRET`. Nothing else from Google (no email address, no picture) is
-read or stored, there is no list of users, and answers are deleted with their
-week. The sign-in cookie holds the name and the key, is signed, and ends when
-the browser closes (or after 12 hours).
+What is kept about people: the Google display name and email address, an
+account key (a one-way hash of the Google account ID that means nothing without
+`SESSION_SECRET`), when they joined and were last seen, their memberships and
+their answers. The email address is used only to send this site's emails and
+to check invites. Nothing else from Google is read. The admin can delete a
+user and all of it at any time; people in no poll are forgotten after 30 days.
 
 ## Settings
 
-- `POLL_PASSWORD` (required, secret): the poll's password, typed once when
-  signing in. Set it only in Netlify's environment variables, never in the
-  repository. Changing it needs a redeploy (Deploys > Trigger deploy) and signs
-  everyone out.
-- `SESSION_SECRET` (required, secret): signs the sign-in cookies and the
-  account keys. Changing it signs everyone out and changes everyone's account
-  key (answers of the current week lose their owner, and `POLL_OWNER_KEYS` must
-  be updated).
-- `GOOGLE_CLIENT_ID` (required, public): the Client ID of your Google sign-in
-  client (step 6 above).
-- `POLL_OWNER_KEYS` (optional): the owners' account keys, separated by commas
-  (step 7 above). Owners can change or remove anyone's answer.
-- `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` (required): the keys of your
-  Cloudflare Turnstile widget (step 5 above). The secret key is secret: only in
-  Netlify. Changing them needs a redeploy.
-- Three wrong passwords in a row from one connection mean a 15-minute wait
-  (`MAX_TRIES` and `LOCK_MINUTES` in `src/poll-core.mjs`). A session lasts
-  until the browser closes, at most 12 hours (`SESSION_HOURS` in
-  `src/session.mjs`).
-- Weeks run Monday to Sunday and "today" is judged in Europe/Budapest time.
-  To change that, add an environment variable `POLL_TZ` in Netlify
-  (for example `Europe/London`).
-- Preset start times are the `PRESETS` line at the top of `public/app.js`.
+| Variable | Needed | Secret | What |
+|---|---|---|---|
+| `SESSION_SECRET` | yes | yes | Signs cookies and account keys. Changing it signs everyone out and changes every account key. |
+| `GOOGLE_CLIENT_ID` | yes | no | Google sign-in client. |
+| `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | yes | secret key | Cloudflare's human check. |
+| `ADMIN_KEYS` | yes | no | Admins' account keys, comma-separated (falls back to `POLL_OWNER_KEYS`). |
+| `MAILGUN_API_KEY`, `MAILGUN_DOMAIN` | for email | API key | Mailgun sending. |
+| `MAILGUN_REGION` | no | no | `eu` for an EU Mailgun domain (default `us`). |
+| `MAIL_FROM` | no | no | Sender, default `Recording night <postmaster@<domain>>`. |
+| `SITE_URL` | no | no | Address used in email links (default: the site's own). |
+| `POLL_TZ` | no | no | Time zone for days and reminders (default `Europe/Budapest`). |
+
+`POLL_PASSWORD` is no longer used (v0.8.0) and can be deleted from Netlify.
+Preset start times are `PRESETS` in `public/js/dom.mjs`; email timings are at
+the top of `src/notify.mjs`; limits at the top of `src/model.mjs`.
+
+The email job (`netlify/functions/notify.mjs`) runs every 15 minutes on the
+published site only.
 
 ## Try it on your own computer
 
-Needs Node 20 or newer, nothing else. Cloudflare's test keys make the human
-check always pass on your computer. Signing in needs a real Google client
-whose "Authorized JavaScript origins" include `http://localhost:8888`:
+Needs Node 20 or newer. Signing in needs a real Google client whose
+"Authorized JavaScript origins" include `http://localhost:8888`:
 
-    POLL_PASSWORD=try-me SESSION_SECRET=any-long-string \
+    SESSION_SECRET=any-long-string \
     GOOGLE_CLIENT_ID=your-client-id.apps.googleusercontent.com \
     TURNSTILE_SITE_KEY=1x00000000000000000000AA \
     TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA \
     node dev-server.mjs      # then open http://localhost:8888
-    node test/core.test.mjs  # checks the poll rules (no Google needed)
+    node test/core.test.mjs  # checks the rules (no Google needed)
 
-The browser walkthrough (phone, tablet, desktop) also needs Playwright:
+Locally the data is in `data/polls.json`. With `DEV_TICK=1` the dev server
+runs the email job on `POST /__tick` (body `{"now": "<ISO time>"}`).
+
+The browser walkthrough (phone, tablet, desktop) needs Playwright:
 
     npm install --no-save playwright@1.63.0
     npx playwright install chromium
     npm run test:browser
     TURNSTILE_STUB=1 npm run test:browser   # if Cloudflare cannot be reached
 
-The walkthrough never contacts Google: it swaps Google's button for a stand-in
-that hands the page a token signed with a key the test makes, and the server
-checks it against that key.
-
-Locally the data is written to `data/polls.json` and `data/attempts.json`.
+It never contacts Google or Mailgun: stand-ins sign tokens with a key the test
+makes, and keep the emails so the test can follow an invite link.
 
 ## Working on it
 
 - `FEATURES.md` lists the features, their settings and their tests; `ARCHITECTURE.md` shows how the parts fit together.
 - `PLAN.md` lists what is done and what is open; `CHANGELOG.md` says what changed in each version; `CLAUDE.md` logs the decisions.
 - Every pull request runs the tests and the version check on GitHub (the "CI" check); merge only when it is green.
-- The version is in `VERSION` and in the page footer. Changes arrive as pull requests; merging one to `main` publishes the site and tags the version.
-
-## Good to know
-
-- Nothing about the poll is shown without signing in with Google and the
-  poll's password. Anyone with a Google account can try, but without the
-  password they see nothing.
-- Everyone has one answer per week, tied to their Google account: they can
-  change it or clear it ("Clear my answers for this week"), but not anyone
-  else's. Owners can change or remove every answer.
-- Creating a poll, answering and removing also pass Cloudflare's human check.
+- The version is in `VERSION` and in the page footer. Merging to `main` publishes the site and tags the version.

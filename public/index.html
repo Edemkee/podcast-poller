@@ -9,80 +9,36 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header class="top">
-    <p class="brand">Recording night</p>
-    <div class="weeks" role="tablist" aria-label="Week" id="weeks"></div>
+    <a class="brand" href="/">Recording night</a>
+    <a class="back" id="back" href="/" hidden>← All polls</a>
     <div class="account" id="account" hidden>
       <span id="accountName"></span>
+      <a class="small-link" id="adminLink" href="/admin" hidden>Admin</a>
       <button type="button" class="btn quiet small" id="signout">Sign out</button>
     </div>
   </header>
 
-  <main>
-    <!-- Signing in: Google's button and the poll's password. Nothing about the poll is
-         shown (or even sent to the browser) until both are done. -->
-    <form class="gate" id="gate" novalidate hidden>
-      <h1>Sign in to see the poll</h1>
-      <p class="lede">Sign in with Google and enter the poll's password. Only your Google name is used, to show with your answer.</p>
-      <ol class="steps">
-        <li>
-          <span class="step-label">Sign in with Google</span>
-          <div class="gsi" id="gsi"></div>
-          <p class="note" id="gsiNote" role="status"></p>
-        </li>
-        <li>
-          <label class="step-label" for="password">The poll's password</label>
-          <div class="field pass">
-            <div class="pass-box">
-              <input id="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="off">
-              <button type="button" class="reveal" id="reveal" aria-controls="password" aria-pressed="false" aria-label="Show password">Show</button>
-            </div>
-          </div>
-        </li>
-      </ol>
-      <div class="send">
-        <button type="submit" class="btn primary" id="enter">Open the poll</button>
-        <p class="note" id="gateNote" role="status"></p>
-      </div>
-    </form>
+  <!-- Each address is one screen, drawn by /js/main.mjs: sign-in, the poll list (/),
+       a poll (/p/<creator>/<name>-<id>), a new poll (/new), an invite (/invite/<token>)
+       and the admin dashboard (/admin). -->
+  <main id="screen" aria-live="polite"></main>
 
-    <section class="verdict" id="verdict" aria-live="polite"></section>
-
-    <form class="answer" id="answer" novalidate hidden>
-      <p class="as" id="answeringAs"></p>
-      <section class="week" id="week" aria-label="Days of the week"></section>
-      <div class="send">
-        <button type="submit" class="btn primary" id="submit">Submit my answer</button>
-        <button type="button" class="btn quiet" id="cancel" hidden>Cancel</button>
-        <button type="button" class="btn quiet" id="clear" hidden>Clear my answers for this week</button>
-        <p class="note" id="barNote" role="status"></p>
-      </div>
-    </form>
-    <!-- Cloudflare's human check: under the active button (sign in, create a poll, or the
-         answer form). Invisible unless Cloudflare asks for a click. -->
+  <!-- Cloudflare's human check. The screen moves this under its active button. -->
+  <div class="human-box" id="humanBox">
     <p class="note human-note" id="humanNote" role="status"></p>
     <div class="human" id="human" aria-label="Human check"></div>
-
-    <div class="outcome">
-      <section class="results" id="results" aria-live="polite"></section>
-      <section class="people" id="people"></section>
-    </div>
-  </main>
+  </div>
 
   <footer class="foot">
-    <span>Version 0.7.0</span>
-    <details class="key" id="keyBox" hidden>
-      <summary>Account key</summary>
-      <p>For the site owner's settings (<code>POLL_OWNER_KEYS</code>): <code id="accountKey"></code></p>
-    </details>
+    <span>Version 0.8.0</span>
   </footer>
 
-  <script src="app.js"></script>
-  <!-- Loaded after app.js, which defines onTurnstileLoad and onGoogleLoad. -->
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=onTurnstileLoad" async defer></script>
-  <script src="https://accounts.google.com/gsi/client" async defer onload="onGoogleLoad()"></script>
+  <script type="module" src="/js/main.mjs"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
 </body>
 </html>
