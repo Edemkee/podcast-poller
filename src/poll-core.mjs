@@ -5,11 +5,12 @@
 //   admin  (account keys in ADMIN_KEYS): everything, including the admin dashboard
 //   owner  of a poll: change it, invite and remove members, decide, email everyone
 //   member of a poll: see it and answer
-// Anyone who owns a poll (and every admin) may create polls.
+// Anyone who owns a poll (and every admin) may create polls. Who may sign in at all is set by
+// each poll's access list of email addresses (see src/model.mjs); admins always may.
 import { createHash, randomBytes } from "node:crypto";
 import { accountKey, clearedCookie, readSession, sessionCookie } from "./session.mjs";
 import {
-  INVITE_MINUTES, MAX_USERS, Refusal, canManage, canSee, checkDates, currentRound, ensureRound, expiresOn,
+  EMAIL, INVITE_MINUTES, MAX_ACCESS, MAX_USERS, Refusal, allowedAnywhere, dropMember, normEmail, syncAccess, userByEmail, canManage, canSee, checkDates, currentRound, ensureRound, expiresOn,
   finalizeDate, finalizeTime, isPast, leadingDay, load, newPollId, ownsAny, pollUrl, purge, roleIn,
   roundDates, roundEnd, roundStart, slugify, tally, visibleRounds,
 } from "./model.mjs";
@@ -20,7 +21,6 @@ import { sendEach } from "./mailer.mjs";
 export { DEFAULT_TZ, addDays, mondayOf, todayIn } from "./time.mjs";
 
 const HUMAN_ACTIONS = new Set(["signin", "vote", "removeAnswer"]);
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
 const hashToken = (t) => createHash("sha256").update(String(t)).digest("hex");
 // "j•••@gmail.com", to say which address an invite was for without spelling it out.
 const maskEmail = (e) => e.replace(/^(.)[^@]*/, "$1•••");
@@ -105,16 +105,19 @@ function meView(data, me, admin) {
   return { name: me.name, email: u ? u.email : null, key: me.key, admin, canCreate: admin || ownsAny(data, me.key) };
 }
 
+// Email goes out only when Mailgun is set up and an admin has switched it on.
+const emailOn = (data, opts) => !!opts.mailer && data.settings.email === true;
+
 function homeView(data, me, admin, today, opts) {
   return {
-    today, emailReady: !!opts.mailer,
+    today, emailReady: emailOn(data, opts),
     me: meView(data, me, admin),
     polls: visiblePolls(data, me.key, admin).map((p) => pollSummary(p, me.key, admin, today))
       .sort((a, b) => Number(a.past) - Number(b.past) || a.name.localeCompare(b.name)),
   };
 }
 
-function pollView(data, p, me, admin, today, opts) {
+function pollView(data, p, me, admin, today, opts, nowMs) {
   const manage = canManage(p, me.key, admin);
   const rounds = visibleRounds(p, today).map((k) => {
     const round = p.rounds[String(k)] || { responses: {}, final: null };
@@ -134,18 +137,24 @@ function pollView(data, p, me, admin, today, opts) {
     notify: !!p.notify, finalizeAt: p.finalizeAt || null, finalizeWeekly: p.finalizeWeekly || null,
   };
   if (manage) {
-    view.members = Object.entries(p.members).map(([uid, role]) => {
+    // Everyone allowed in: the access list, with names for those who have signed in, plus
+    // members carried over from v0.7.0 whose address is not known.
+    const people = Object.entries(p.access).map(([email, role]) => {
+      const u = userByEmail(data, email);
+      return { email, role, name: u ? u.name : null, userId: u ? u.id : null, signedIn: !!(u && p.members[u.id]) };
+    });
+    for (const [uid, role] of Object.entries(p.members)) {
       const u = data.users[uid];
-      if (u) return { id: uid, role, name: u.name, email: u.email };
-      // Carried over from v0.7.0 and not signed in since: the name from their answers.
+      if (u && u.email && p.access[u.email]) continue;
       const answer = Object.values(p.rounds).flatMap((r) => Object.values(r.responses)).find((r) => r.owner === uid);
-      return { id: uid, role, name: answer ? answer.name : "Someone", email: null, pending: true };
-    }).sort((a, b) => (a.role === b.role ? a.name.localeCompare(b.name) : a.role === "owner" ? -1 : 1));
-    view.invites = Object.values(data.invites).filter((i) => i.pollId === p.id && !i.usedAt)
+      people.push({ email: null, role, name: u ? u.name : answer ? answer.name : "Someone", userId: uid, signedIn: false, legacy: true });
+    }
+    view.people = people.sort((a, b) => (a.role === b.role ? (a.name || a.email).localeCompare(b.name || b.email) : a.role === "owner" ? -1 : 1));
+    view.invites = Object.values(data.invites).filter((i) => i.pollId === p.id && !i.usedAt && Date.parse(i.expiresAt) >= nowMs)
       .map((i) => ({ email: i.email, expiresAt: i.expiresAt }));
   }
   return {
-    today, me: meView(data, me, admin), poll: view, siteKey: opts.siteKey || null, emailReady: !!opts.mailer,
+    today, me: meView(data, me, admin), poll: view, siteKey: opts.siteKey || null, emailReady: emailOn(data, opts),
     pollCount: visiblePolls(data, me.key, admin).length,
   };
 }
@@ -158,7 +167,8 @@ function adminView(data, me, today, opts) {
   })).sort((a, b) => a.name.localeCompare(b.name));
   const polls = Object.values(data.polls).map((p) => ({ ...pollSummary(p, me.key, true, today),
     members: Object.keys(p.members).length })).sort((a, b) => a.name.localeCompare(b.name));
-  return { me: meView(data, me, true), users, polls, emailReady: !!opts.mailer, templates: TEMPLATE_NAMES };
+  return { me: meView(data, me, true), users, polls, emailReady: emailOn(data, opts), emailConfigured: !!opts.mailer,
+    emailSwitch: data.settings.email === true, templates: TEMPLATE_NAMES };
 }
 
 // ---------- changes ----------
@@ -173,9 +183,20 @@ function needManage(p, me, admin) {
 function needRound(p, k, today) {
   if (!visibleRounds(p, today).includes(k)) throw new Refusal(404, "That round of the poll is over. Reload the page.");
 }
-function needMailer(opts) {
+function needMailer(data, opts) {
   if (!opts.mailer) throw new Refusal(503, "Email has not been set up for this site yet.");
+  if (data.settings.email !== true) throw new Refusal(403, "Email is switched off for this site. An admin can switch it on on the Admin page.");
 }
+
+// "a@x.com, b@y.com" or a list → clean, unique addresses; refuses anything that is not one.
+function cleanEmails(raw) {
+  const list = (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(/[\s,;]+/) : []).map(normEmail).filter(Boolean);
+  if (!list.length) throw new Refusal(400, "Type at least one email address.");
+  const bad = list.find((e) => !EMAIL.test(e));
+  if (bad) throw new Refusal(400, `“${bad}” does not look like an email address.`);
+  return [...new Set(list)];
+}
+const ownerEntries = (p) => Object.values(p.access).filter((r) => r === "owner").length;
 
 // Returns { extra, outbox }: what to add to the answer, and emails to send once saved.
 function apply(data, body, ctx) {
@@ -237,6 +258,7 @@ function apply(data, body, ctx) {
         id, slug: slugify(name), ownerSlug: slugify(me.name), name, createdBy: me.key, createdAt: nowIso,
         cadence, dates, anchor: mondayOf(dates[0]),
         members: { [me.key]: "owner" }, notify: body.notify === true, ...fin, rounds: {},
+        access: data.users[me.key] && data.users[me.key].email ? { [data.users[me.key].email]: "owner" } : {},
       };
       return { extra: { pollId: id, url: pollUrl(p) }, outbox };
     }
@@ -277,7 +299,7 @@ function apply(data, body, ctx) {
       const round = ensureRound(p, body.round, nowIso);
       round.final = { date: body.date, time: body.time, by: me.key, at: nowIso };
       round.sent.finalized = nowIso; // no automatic finalization after this
-      if (p.notify && opts.mailer) {
+      if (p.notify && emailOn(data, opts)) {
         const lead = { date: body.date, times: [body.time] };
         outbox.push({ to: emailsOf(p), build: () => templates.finalized({ pollName: p.name, lead, link: link(p) }) });
       }
@@ -300,8 +322,8 @@ function apply(data, body, ctx) {
     case "invite": {
       const p = needPoll(data, body.pollId, me, admin);
       needManage(p, me, admin);
-      needMailer(opts);
-      const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+      needMailer(data, opts);
+      const email = normEmail(body.email);
       if (!EMAIL.test(email)) throw new Refusal(400, "That does not look like an email address.");
       const already = Object.values(data.users).find((u) => u.email === email && roleIn(p, u.id));
       if (already) throw new Refusal(400, `${already.name} is already in this poll.`);
@@ -323,17 +345,50 @@ function apply(data, body, ctx) {
       if (p.members[uid] === "owner" && owners.length === 1) {
         throw new Refusal(400, "A poll needs an owner. Make someone else an owner first.");
       }
-      delete p.members[uid];
-      for (const round of Object.values(p.rounds)) {
-        for (const [id, r] of Object.entries(round.responses)) if (r.owner === uid) delete round.responses[id];
+      dropMember(p, uid);
+      const u = data.users[uid];
+      if (u && u.email) delete p.access[u.email];
+      return { extra: {}, outbox };
+    }
+
+    case "allow": {
+      // Adds addresses to the poll's access list; anyone already signed up joins at once.
+      const p = needPoll(data, body.pollId, me, admin);
+      needManage(p, me, admin);
+      const role = body.role === "owner" ? "owner" : "member";
+      const emails = cleanEmails(body.emails);
+      const fresh = emails.filter((e) => !p.access[e]);
+      if (Object.keys(p.access).length + fresh.length > MAX_ACCESS) throw new Refusal(400, `A poll can have up to ${MAX_ACCESS} addresses.`);
+      for (const e of emails) {
+        if (p.access[e] === "owner" && role === "member" && ownerEntries(p) === 1) {
+          throw new Refusal(400, "A poll needs an owner. Make someone else an owner first.");
+        }
+        p.access[e] = role;
+        const u = userByEmail(data, e);
+        if (u) p.members[u.id] = role;
       }
+      return { extra: { added: fresh.length, updated: emails.length - fresh.length }, outbox };
+    }
+
+    case "disallow": {
+      // Takes an address off the access list, and its owner out of the poll with their answers.
+      const p = needPoll(data, body.pollId, me, admin);
+      needManage(p, me, admin);
+      const email = normEmail(body.email);
+      if (!p.access[email]) return { extra: {}, outbox };
+      if (p.access[email] === "owner" && ownerEntries(p) === 1) {
+        throw new Refusal(400, "A poll needs an owner. Make someone else an owner first.");
+      }
+      delete p.access[email];
+      const u = userByEmail(data, email);
+      if (u) dropMember(p, u.id);
       return { extra: {}, outbox };
     }
 
     case "sendEmail": {
       const p = needPoll(data, body.pollId, me, admin);
       needManage(p, me, admin);
-      needMailer(opts);
+      needMailer(data, opts);
       const subject = typeof body.subject === "string" ? body.subject.trim().slice(0, 150) : "";
       const message = typeof body.message === "string" ? body.message.trim() : "";
       if (!message) throw new Refusal(400, "Write a message first.");
@@ -354,6 +409,7 @@ function apply(data, body, ctx) {
         throw new Refusal(400, "A poll needs an owner. Make someone else an owner first.");
       }
       p.members[body.userId] = body.role;
+      if (data.users[body.userId].email) p.access[data.users[body.userId].email] = body.role;
       return { extra: {}, outbox };
     }
 
@@ -370,8 +426,14 @@ function apply(data, body, ctx) {
         for (const round of Object.values(p.rounds)) {
           for (const [id, r] of Object.entries(round.responses)) if (r.owner === u.id) delete round.responses[id];
         }
-        if (!Object.values(p.members).includes("owner")) p.members[me.key] = "owner";
+        if (!Object.values(p.members).includes("owner")) {
+          p.members[me.key] = "owner";
+          const mine = data.users[me.key];
+          if (mine && mine.email) p.access[mine.email] = "owner";
+        }
       }
+      // Off every access list too, so they cannot sign in again unless someone adds them back.
+      for (const p of Object.values(data.polls)) if (u.email) delete p.access[u.email];
       for (const [h, inv] of Object.entries(data.invites)) if (inv.email === u.email) delete data.invites[h];
       delete data.users[u.id];
       return { extra: {}, outbox };
@@ -379,12 +441,19 @@ function apply(data, body, ctx) {
 
     case "testEmail": {
       if (!admin) throw new Refusal(403, "Only an admin can do that.");
-      needMailer(opts);
+      // Works with the switch off, to check Mailgun before switching email on.
+      if (!opts.mailer) throw new Refusal(503, "Email has not been set up for this site yet.");
       if (!TEMPLATE_NAMES.includes(body.template)) throw new Refusal(400, "Choose one of the email templates.");
       const u = data.users[me.key];
       if (!u || !u.email) throw new Refusal(400, "Your account has no email address.");
       outbox.push({ to: [u.email], build: () => sample(body.template, { baseUrl: opts.baseUrl || "", adminName: me.name }), report: true });
       return { extra: { to: u.email }, outbox };
+    }
+
+    case "setEmail": {
+      if (!admin) throw new Refusal(403, "Only an admin can do that.");
+      data.settings.email = body.on === true;
+      return { extra: { email: data.settings.email }, outbox };
     }
 
     default:
@@ -462,12 +531,10 @@ export async function handle(store, method, body, opts = {}) {
     try {
       if (action === "signin") {
         const key = accountKey(pre.sub, opts.sessionSecret);
-        let u = data.users[key];
-        if (!u && Object.keys(data.users).length >= MAX_USERS) throw new Refusal(403, "The site is not taking new sign-ins right now.");
-        u = data.users[key] = { id: key, email: pre.email, name: pre.name, createdAt: u ? u.createdAt : nowIso, lastSeen: nowIso };
-        // Polls carried over from before multi-poll support get their creator's name in the address.
-        for (const p of Object.values(data.polls)) if (!p.ownerSlug && p.createdBy === key) p.ownerSlug = slugify(u.name);
-        let goto = null;
+        const email = pre.email;
+        const admin = admins.includes(key);
+        // An invite (sent while email was on) puts its address on the poll's list.
+        let invited = null;
         if (typeof body.invite === "string" && body.invite) {
           const inv = data.invites[hashToken(body.invite)];
           const p = inv && data.polls[inv.pollId];
@@ -475,13 +542,27 @@ export async function handle(store, method, body, opts = {}) {
           const by = data.users[inv.by] ? data.users[inv.by].name : "the poll's owner";
           if (inv.usedAt) throw new Refusal(410, `This invite has already been used. Ask ${by} for a new one.`);
           if (Date.parse(inv.expiresAt) < nowMs) throw new Refusal(410, `This invite has expired. Ask ${by} for a new one.`);
-          if (inv.email !== u.email) {
+          if (inv.email !== email) {
             throw new Refusal(403, `This invite was sent to ${maskEmail(inv.email)}. Sign in with that Google account.`);
           }
-          if (!roleIn(p, key)) p.members[key] = "member";
+          if (!p.access[email]) p.access[email] = "member";
           inv.usedAt = nowIso;
-          goto = pollUrl(p);
+          invited = p;
         }
+        // The access lists decide who may sign in. Nothing is stored about anyone else.
+        if (!admin && !allowedAnywhere(data, email)) {
+          // A new site has no admin yet: say whose key to put into ADMIN_KEYS (a key is a
+          // one-way hash, and only the person signing in sees their own).
+          if (!admins.length) throw new Refusal(403, `No admin has been set up yet. If this is your site, put your account key ${key} into ADMIN_KEYS in Netlify and deploy again.`);
+          throw new Refusal(403, `${email} is not on the list for any poll. Ask the poll's owner to add this address, then sign in again.`);
+        }
+        let u = data.users[key];
+        if (!u && Object.keys(data.users).length >= MAX_USERS) throw new Refusal(403, "The site is not taking new sign-ins right now.");
+        u = data.users[key] = { id: key, email, name: pre.name, createdAt: u ? u.createdAt : nowIso, lastSeen: nowIso };
+        // Polls carried over from before multi-poll support get their creator's name in the address.
+        for (const p of Object.values(data.polls)) if (!p.ownerSlug && p.createdBy === key) p.ownerSlug = slugify(u.name);
+        syncAccess(data, u, admin);
+        const goto = invited ? pollUrl(invited) : null;
         changed = true;
         setCookie = sessionCookie({ key, name: u.name }, { secret: opts.sessionSecret, nowMs });
         result = { status: 200, json: { ok: true, goto } };
@@ -492,6 +573,10 @@ export async function handle(store, method, body, opts = {}) {
           return { status: 401, json: { error: "Sign in with Google to see your polls.", signin }, setCookie: clearedCookie() };
         }
         const admin = admins.includes(me.key);
+        if (!admin && !allowedAnywhere(data, data.users[me.key].email)) {
+          // Taken off every list since signing in.
+          return { status: 401, json: { error: "Your address is no longer on the list for any poll.", signin }, setCookie: clearedCookie() };
+        }
         const ctx = { ...ctxBase, me, admin };
         if (method === "GET") {
           if (query.view === "admin") {
@@ -499,7 +584,7 @@ export async function handle(store, method, body, opts = {}) {
             result = { status: 200, json: adminView(data, me, today, opts) };
           } else if (query.view === "poll") {
             const p = needPoll(data, query.id, me, admin);
-            result = { status: 200, json: pollView(data, p, me, admin, today, opts) };
+            result = { status: 200, json: pollView(data, p, me, admin, today, opts, nowMs) };
           } else {
             result = { status: 200, json: homeView(data, me, admin, today, opts) };
           }

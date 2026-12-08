@@ -4,12 +4,13 @@
 //
 // The cookie is signed with a key derived from SESSION_SECRET, so changing it signs
 // everyone out. It is HttpOnly (page scripts cannot read it),
-// SameSite=Strict (other sites cannot send it) and Secure, and it has no Max-Age, so the
-// browser drops it when it closes; the server stops accepting it after SESSION_HOURS anyway.
+// SameSite=Strict (other sites cannot send it) and Secure. It lasts SESSION_DAYS, so people
+// stay signed in on that browser; after that (or after "Sign out") they sign in with Google
+// again, and are checked against the access lists again.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 export const COOKIE = "recnight_session";
-export const SESSION_HOURS = 12;
+export const SESSION_DAYS = 10;
 const FLAGS = "Path=/; HttpOnly; SameSite=Strict; Secure";
 
 // A visitor's key: a keyed one-way hash of their Google account ID. Answers are matched to
@@ -22,9 +23,9 @@ export function accountKey(sub, secret) {
 const signingKey = (secret) => createHmac("sha256", secret).update("session|v2").digest();
 
 export function sessionCookie({ key, name }, { secret, nowMs }) {
-  const payload = Buffer.from(JSON.stringify({ k: key, n: name, e: nowMs + SESSION_HOURS * 3600 * 1000 })).toString("base64url");
+  const payload = Buffer.from(JSON.stringify({ k: key, n: name, e: nowMs + SESSION_DAYS * 86400 * 1000 })).toString("base64url");
   const sig = createHmac("sha256", signingKey(secret)).update(payload).digest("base64url");
-  return `${COOKIE}=${payload}.${sig}; ${FLAGS}`;
+  return `${COOKIE}=${payload}.${sig}; ${FLAGS}; Max-Age=${SESSION_DAYS * 86400}`;
 }
 
 export const clearedCookie = () => `${COOKIE}=; ${FLAGS}; Max-Age=0`;

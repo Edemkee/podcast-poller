@@ -87,6 +87,9 @@ export async function runNotifications(store, { now = new Date(), tz = DEFAULT_T
     }
 
     if (!changed || (await store.write(data, etag))) {
+      // With email switched off (Admin page), nothing goes out, but what was due is marked as
+      // done above, so switching it on later does not send a backlog of old reminders.
+      if (data.settings.email !== true) outbox.length = 0;
       const results = [];
       for (const m of outbox) results.push(await sendEach(mailer, m.to, m.build));
       return {

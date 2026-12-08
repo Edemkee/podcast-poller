@@ -8,13 +8,14 @@ Tests:
 - **ci**: `.github/workflows/ci.yml` runs both on every pull request and every push to `main`.
 
 ## Feature: Sign-in and sessions (major)
-- Description: nothing is shown or sent without signing in with Google (Google's own button, the token checked by the site's server) and passing the human check. The session is a signed cookie (HttpOnly, Secure, SameSite=Strict) that ends with the browser or after 12 hours. A user record is created or updated on sign-in; a deleted user's session stops working.
+- Description: nothing is shown or sent without signing in with Google (Google's own button, the token checked by the site's server), passing the human check, and having the address on some poll's access list (admins excepted). The session is a signed cookie (HttpOnly, Secure, SameSite=Strict) kept by the browser for 10 days. A user record is created or updated on sign-in; a deleted user's session stops working, and so does the session of someone taken off every list. A new site with no admin shows the first visitor their account key.
 - Related minor features: the sign-in screen with the privacy note; the account bar (name, "(admin)", "Admin", "Sign out"); "Account key" in the footer; an expired session returns to the sign-in screen; POSTs must be JSON; at most 200 users.
-- Config: `GOOGLE_CLIENT_ID`, `SESSION_SECRET` (secret), `ADMIN_KEYS`; `SESSION_HOURS` in `src/session.mjs`; `GOOGLE_JWKS_URL` (dev server only).
-- Tests: core: nothing without a session; not set up; JSON only; sign-out; human check and verified email needed; user record; cookies signed, expiring, found among others; account keys depend on the secret; Google verifier (signature, issuer, audience, expiry, verified email only). browser: signed out shows only sign-in and the API answers 401; no password box; cookie flags; nothing in localStorage; a failed human check opens nothing; signing out; a deleted user is signed out. Not covered: the real Google button.
+- Config: `GOOGLE_CLIENT_ID`, `SESSION_SECRET` (secret), `ADMIN_KEYS`; `SESSION_DAYS` (10) in `src/session.mjs`; `GOOGLE_JWKS_URL` (dev server only).
+- Tests: core: nothing without a session; not set up; JSON only; sign-out; human check and verified email needed; refused (and nothing stored) when not on a list; the key shown when no admin is set; 10-day cookie, valid on day 9, refused on day 10; user record; cookies signed, expiring, found among others; account keys depend on the secret; Google verifier (signature, issuer, audience, expiry, verified email only). browser: signed out shows only sign-in and the API answers 401; no password box; cookie flags and 10 days; an unlisted account refused; nothing in localStorage; a failed human check opens nothing; signing out; a deleted user is signed out. Not covered: the real Google button.
 - Changes:
   - v0.7.0: first release, with the poll password.
   - v0.8.0: no password; the verified email is used; user records.
+  - v0.9.0: access lists gate sign-in; 10-day sessions.
 
 ## Feature: Polls and the poll list (major)
 - Description: several polls, each with a name, a cadence (one-time, or every 1–4 weeks), days from today up to 90 days ahead, and its own address `/p/<creator>/<name>-<id>`. Admins and owners of any poll create them. "Your polls" lists yours with Active/Past tabs and a filter by name or address; with one poll and nothing to create it opens straight away; "← All polls" goes back. Repeating polls show this round and the next; one-time polls go to Past after their last day and are deleted 7 days later. The poll from v0.7.0 was carried over as the admin's weekly "Recording night".
@@ -25,13 +26,14 @@ Tests:
   - v0.1: one weekly poll.
   - v0.8.0: several polls, cadence, addresses, list.
 
-## Feature: Members, invites and roles (major)
-- Description: roles are admin (`ADMIN_KEYS`, everything), owner (per poll: settings, people, deciding, emailing) and member (answers). Owners invite by email: a link that works once, for 15 minutes, only for the Google account with that address (only a hash of the token is stored). Owners remove people (their answers go too; never the last owner).
-- Related minor features: pending invites listed for owners; the masked address on the invite screen; "This invite was sent to …" for the wrong account.
-- Config: `INVITE_MINUTES` (15) in `src/model.mjs`; needs Mailgun.
-- Tests: core: invites (owners only, one use, expiry, email match, hash only); members and removal; roles. browser: invite emailed, wrong account refused, right account lands in the poll; members see no owner tools; removing a member.
+## Feature: Access lists, members, invites and roles (major)
+- Description: roles are admin (`ADMIN_KEYS`, everything), owner (per poll: settings, people, deciding, emailing) and member (answers). Each poll lists the email addresses allowed in, with their role; owners add several at once and remove them (their answers go too; never the last owner). Memberships follow the lists. While email is on, owners can also invite by email: a link that works once, for 15 minutes, only for the Google account with that address (only a hash of the token is stored); accepting it puts the address on the list.
+- Related minor features: "not signed in yet" next to listed addresses; members from v0.7.0 shown by the name on their answer; pending (unexpired) invites listed for owners; the masked address on the invite screen; "This invite was sent to …" for the wrong account.
+- Config: `MAX_ACCESS` (100 addresses per poll), `INVITE_MINUTES` (15) in `src/model.mjs`; invites need Mailgun and email switched on.
+- Tests: core: adding several addresses (bad ones refused, duplicates once), owners only, last owner kept, removing (answers go, signed out, cannot sign in again); invites (owners only, email on, one use, expiry, email match, hash only, joins the list); roles go onto the lists; deleting a user takes their address off every list. browser: adding addresses, an unlisted account refused, a listed one lands in the poll; invites after email is switched on; removing someone signs them out; the admin adds them back.
 - Changes:
-  - v0.8.0: first release.
+  - v0.8.0: first release (members and invites).
+  - v0.9.0: access lists.
 
 ## Feature: Answers (major)
 - Description: tick evenings, or "Can't make this week" (a card after the last day), and submit. One answer per person per round; your own only, owners any (it stays that person's). "Clear my answers for this week". Days already past cannot be picked.
@@ -53,11 +55,12 @@ Tests:
   - v0.8.0: "Make final", automatic decision.
 
 ## Feature: Emails (major)
-- Description: through Mailgun, one message per recipient. Owners email everyone in a poll at any time; invites; and, when the poll's emails are on: a nudge after 3 days without new answers (current round, once, to those who have not answered, with the leading day and its times and a link), "Decided", 24 hours before and 30 minutes before the chosen (or leading) evening. The job runs every 15 minutes and never sends one email twice. The admin can send any template to themselves as a test.
-- Config: `MAILGUN_API_KEY` (secret), `MAILGUN_DOMAIN`, `MAILGUN_REGION`, `MAIL_FROM`, `SITE_URL`; `STALE_DAYS`, `DAY_BEFORE`, `SOON` in `src/notify.mjs`; schedule in `netlify/functions/notify.mjs`.
-- Tests: core: Mailgun request (region, auth, fields), failures reported; each reminder once; nudge; emails off. browser: invite email, owner's email to all, 30-minute reminder through the job, test email. Not covered: real Mailgun delivery, the Netlify schedule itself.
+- Description: through Mailgun, one message per recipient, and only while an admin has switched email on for the site (off by default; while off, due reminders are marked done, not sent later). Owners email everyone in a poll at any time; invites; and, when the poll's emails are on: a nudge after 3 days without new answers (current round, once, to those who have not answered, with the leading day and its times and a link), "Decided", 24 hours before and 30 minutes before the chosen (or leading) evening. The job runs every 15 minutes and never sends one email twice. The admin can send any template to themselves as a test.
+- Config: the switch (`settings.email` in the data, Admin page); `MAILGUN_API_KEY` (secret), `MAILGUN_DOMAIN`, `MAILGUN_REGION`, `MAIL_FROM`, `SITE_URL`; `STALE_DAYS`, `DAY_BEFORE`, `SOON` in `src/notify.mjs`; schedule in `netlify/functions/notify.mjs`.
+- Tests: core: Mailgun request (region, auth, fields), failures reported; each reminder once; nudge; emails off per poll; the switch (off by default, admins only, no invites or messages while off, no backlog after switching on, tests still work). browser: nothing emailed while off, test email while off, the switch, invite email, owner's email to all, 30-minute reminder through the job. Not covered: real Mailgun delivery, the Netlify schedule itself.
 - Changes:
   - v0.8.0: first release.
+  - v0.9.0: the site-wide switch.
 
 ## Feature: Admin page (major)
 - Description: `/admin` for admins: every user with email, join and last-seen dates and polls; add a user to a poll as member or owner, change the role, remove; delete a user and everything about them (their polls pass to the admin if they were the only owner); test emails. Users in no poll are forgotten after 30 days.

@@ -72,16 +72,24 @@ export function adminScreen(data) {
       h("h1", {}, "Admin"),
       note(msg.text, msg.bad),
       h("div", { class: "panel" },
-        h("h3", {}, "Test email"),
-        v.emailReady
+        h("h3", {}, "Email"),
+        v.emailConfigured
+          ? h("label", { class: "check" },
+              h("input", { type: "checkbox", id: "emailSwitch", checked: v.emailSwitch, disabled: busy,
+                onchange: (e) => act({ action: "setEmail", on: e.target.checked }, (r) => (r.email ? "Email is on." : "Email is off.")) }),
+              " Send emails from this site")
+          : h("p", { class: "hint" }, "Mailgun has not been set up for this site (MAILGUN_API_KEY and MAILGUN_DOMAIN)."),
+        h("p", { class: "hint" }, "While it is off, no invites, reminders, nudges or messages go out, and reminders that fall due meanwhile are not sent later. Polls still decide automatically. Each poll's owner can also turn its emails off."),
+        v.emailConfigured
           ? h("form", { class: "inline", onsubmit: (e) => {
               e.preventDefault();
               act({ action: "testEmail", template }, (r) => `Test email sent to ${r.to}.`);
-            } }, tpl, h("button", { type: "submit", class: "btn primary", disabled: busy }, "Send to me"))
-          : h("p", { class: "hint" }, "Email has not been set up for this site yet (MAILGUN_API_KEY and MAILGUN_DOMAIN).")),
+            } }, tpl, h("button", { type: "submit", class: "btn", disabled: busy }, "Send me a test"))
+          : null,
+        v.emailConfigured ? h("p", { class: "hint" }, "A test goes only to you, even while email is off.") : null),
       h("div", { class: "panel" },
         h("h3", {}, `Users (${v.users.length})`),
-        h("p", { class: "hint" }, "Everyone who has signed in. People in no poll are forgotten 30 days after their last visit."),
+        h("p", { class: "hint" }, "Everyone who has signed in. Adding someone to a poll here also puts their address on its list. People in no poll are forgotten 30 days after their last visit."),
         h("ul", { class: "users" }, ...v.users.map(userCard))),
       h("div", { class: "panel" },
         h("h3", {}, `Polls (${v.polls.length})`),
