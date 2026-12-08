@@ -32,3 +32,6 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 26 | Admin dashboard: users, delete a user, add to polls as member or owner, remove, test emails | done | v0.8.0; the owner is the admin (`ADMIN_KEYS`, falls back to `POLL_OWNER_KEYS`) |
 | 27 | Own email domain in Mailgun, for more than 5 people | open | settings only (`MAILGUN_DOMAIN`), no code change |
 | 28 | Change a poll's days or cadence after creating it | open | idea from 2026-12-04; fixed after creation for now |
+| 29 | Email off until the admin switches it on (site-wide switch on the Admin page) | done | v0.9.0; owner request 2026-12-08 |
+| 30 | Access lists: each poll lists the email addresses allowed in (member or owner); only listed addresses can sign in | done | v0.9.0; owner request 2026-12-08; the owner adds the three addresses on the live site (not in the public repo) |
+| 31 | Stay signed in for 10 days; then the Google button checks the lists again | done | v0.9.0; owner request 2026-12-08 |

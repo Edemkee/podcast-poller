@@ -48,7 +48,8 @@ export const newPollId = () => {
 // The poll's address: who made it, what it is called, and its id (which is what counts).
 export const pollUrl = (p) => `/p/${p.ownerSlug || "poll"}/${p.slug}-${p.id}`;
 
-export const emptyData = () => ({ version: 2, users: {}, polls: {}, invites: {} });
+// settings.email: the site-wide email switch (admins), off until switched on.
+export const emptyData = () => ({ version: 2, settings: { email: false }, users: {}, polls: {}, invites: {} });
 
 // ---------- rounds ----------
 const span = (p) => 7 * (p.cadence || 0);
@@ -142,7 +143,7 @@ function migrateV1(raw, { today, admins, nowIso }) {
     id: newPollId(), slug: "recording-night", ownerSlug: "", name: "Recording night",
     createdBy: admin, createdAt: nowIso, cadence: 1,
     dates: Array.from({ length: 7 }, (_, i) => addDays(anchor, i)), anchor,
-    members: admin ? { [admin]: "owner" } : {}, notify: false, finalizeAt: null, finalizeWeekly: null, rounds: {},
+    members: admin ? { [admin]: "owner" } : {}, access: {}, notify: false, finalizeAt: null, finalizeWeekly: null, rounds: {},
   };
   for (const w of weeks) {
     const k = Math.round(daysBetween(anchor, w) / 7);
@@ -162,12 +163,63 @@ function migrateV1(raw, { today, admins, nowIso }) {
 
 export function load(raw, ctx) {
   if (!raw || typeof raw !== "object") return emptyData();
-  if (raw.version !== 2) return migrateV1(raw, ctx);
-  const data = { ...emptyData(), ...raw };
+  const data = raw.version !== 2 ? migrateV1(raw, ctx) : { ...emptyData(), ...raw };
   for (const key of ["users", "polls", "invites"]) {
     if (!data[key] || typeof data[key] !== "object" || Array.isArray(data[key])) data[key] = {};
   }
+  if (!data.settings || typeof data.settings !== "object") data.settings = { email: false };
+  // Access lists arrived in v0.9.0: a poll without one gets its members' known addresses.
+  for (const p of Object.values(data.polls)) {
+    if (p.access && typeof p.access === "object" && !Array.isArray(p.access)) continue;
+    p.access = {};
+    for (const [uid, role] of Object.entries(p.members)) {
+      const u = data.users[uid];
+      if (u && u.email) p.access[u.email] = role;
+    }
+  }
   return data;
+}
+
+// ---------- access lists ----------
+// Each poll has access: { "<email>": "owner" | "member" }, the addresses allowed into it.
+// Signing in needs an address on some poll's list (admins excepted), and a signed-in
+// person's memberships follow the lists (syncAccess).
+export const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,255}\.[^\s@]{2,}$/;
+export const MAX_ACCESS = 100; // addresses per poll
+export const normEmail = (e) => (typeof e === "string" ? e.trim().toLowerCase() : "");
+
+export function allowedAnywhere(data, email) {
+  return !!email && Object.values(data.polls).some((p) => p.access && p.access[email]);
+}
+
+export function userByEmail(data, email) {
+  return Object.values(data.users).find((u) => u.email === email) || null;
+}
+
+// Takes someone out of a poll, with their answers.
+export function dropMember(p, uid) {
+  delete p.members[uid];
+  for (const round of Object.values(p.rounds)) {
+    for (const [id, r] of Object.entries(round.responses)) if (r.owner === uid) delete round.responses[id];
+  }
+}
+
+// Makes a user's memberships match the access lists. An admin keeps memberships that have no
+// entry yet (their address is added); anyone else loses them. Returns true if anything changed.
+export function syncAccess(data, user, admin) {
+  let changed = false;
+  for (const p of Object.values(data.polls)) {
+    const want = user.email ? p.access[user.email] : undefined;
+    const have = p.members[user.id];
+    if (want) {
+      if (have !== want) { p.members[user.id] = want; changed = true; }
+    } else if (have) {
+      if (admin && user.email) p.access[user.email] = have;
+      else dropMember(p, user.id);
+      changed = true;
+    }
+  }
+  return changed;
 }
 
 // Deletes what has run its course. Returns true if anything changed.

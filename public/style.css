@@ -415,3 +415,9 @@ main > .human-box, .human-box { padding: 0; }
 .cal-day[aria-pressed="true"] { background: var(--pick); border-color: var(--pick); color: var(--pick-ink); }
 .cal-day[aria-pressed="true"] small { color: inherit; }
 .cal-day.off { border-color: transparent; background: none; color: var(--muted); opacity: 0.4; font-weight: 400; }
+
+/* v0.9: the poll's list of addresses */
+.members .status { font-style: italic; }
+.allow { display: grid; gap: 8px; margin-top: 12px; }
+.allow textarea { width: 100%; }
+.allow .field { margin-bottom: 0; }

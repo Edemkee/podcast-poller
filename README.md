@@ -1,7 +1,8 @@
 # Recording night
 
 Polls for picking a recording evening: weekly, every few weeks, or one-off. People
-sign in with Google; owners invite them by email, and the site emails reminders.
+sign in with Google; each poll has a list of the email addresses allowed in, and
+the site can email invites and reminders.
 Static pages, two small server functions, one JSON file of data.
 
 Live at https://podcast-poller.netlify.app/
@@ -33,17 +34,18 @@ it from a Git repository rather than by dragging the folder into the browser.
    "Authorized JavaScript origins" add your site's address. Copy the Client ID
    into `GOOGLE_CLIENT_ID`.
 7. Email (free, Mailgun), see "Email" below.
-8. Deploy, open the site, sign in, and copy the "Account key" shown at the
-   bottom of the page into `ADMIN_KEYS`. That makes you the admin. (An existing
-   `POLL_OWNER_KEYS` does the same job, so a site set up before v0.8.0 needs no
-   change here.) This one setting needs one more deploy; after it, adding
-   people never needs a deploy.
+8. Deploy, open the site and sign in. While no admin is set, the site refuses
+   the sign-in and shows your account key; put it into `ADMIN_KEYS`. That makes
+   you the admin. (An existing `POLL_OWNER_KEYS` does the same job, so a site set
+   up before v0.8.0 needs no change here.) This one setting needs one more
+   deploy; after it, adding people never needs a deploy.
 
 ## Email (Mailgun)
 
 The site sends invites, reminders and the owner's messages through Mailgun's
 HTTP API. Without Mailgun everything else works, but invites cannot be sent
-and no reminders go out.
+and no reminders go out. Even with Mailgun set up, nothing is sent until the
+admin ticks "Send emails from this site" on the Admin page.
 
 1. Sign up at mailgun.com (the free plan). Mailgun gives you a sandbox domain,
    `sandbox….mailgun.org`, under Send > Sending > Domains.
@@ -58,7 +60,8 @@ and no reminders go out.
 4. If the domain is in Mailgun's EU region, also set `MAILGUN_REGION=eu`.
 5. Optionally set `MAIL_FROM`, e.g. `Recording night <postmaster@sandbox….mailgun.org>`
    (the default). Sandbox mail may land in spam at first; marking it "Not spam" helps.
-6. In the site, open Admin > "Send a test email" to check it works.
+6. In the site, open Admin > "Send me a test" to check it works (this works
+   while email is off), then tick "Send emails from this site".
 
 To invite more than 5 people, add your own domain to Mailgun instead of the
 sandbox (it needs DNS records) and change `MAILGUN_DOMAIN`; that is a settings
@@ -66,6 +69,13 @@ change, not a code change.
 
 ## Using it
 
+- **Who can sign in**: only the email addresses on some poll's list (and the
+  admin). On the poll's page, owners paste addresses under People > "Add email
+  addresses" (several at once, separated by commas, spaces or new lines), as
+  member or owner, and remove them again. Someone taken off every list is
+  signed out at their next click. Signing in lasts 10 days on that browser; after
+  that, or after "Sign out", the Google button checks the address against the
+  lists again.
 - **Your polls**: after signing in you see the polls you are in, with an
   Active/Past switch and a filter by name or address. If you are in just one
   poll and cannot create polls, it opens straight away. A poll's address (`/p/<creator>/<name>-<id>`)
@@ -74,20 +84,23 @@ change, not a code change.
   (once, or every 1, 2, 3 or 4 weeks), and the days, from today up to 90 days
   ahead (for a repeating poll, within one week). Optionally: decide
   automatically at a given day and time, and send emails.
-- **Inviting**: on the poll's page, "Send invite" emails a link that works
-  once, for 15 minutes, and only for the Google account with that address.
-  Owners can remove people; their answers go with them.
+- **Inviting** (only while email is on): on the poll's page, "Send invite"
+  emails a link that works once, for 15 minutes, and only for the Google
+  account with that address; accepting it puts the address on the list.
+  Removing someone takes their answers too.
 - **Answering**: tick evenings (or "Can't make this week") and submit. One
   answer per person per round; owners can change or remove anyone's.
 - **Deciding**: owners can press "Make final" on a leading evening, or let the
   poll decide automatically. Ties go to the earliest evening.
-- **Emails** (when the owner turns them on for the poll): a nudge after 3 days
+- **Emails** (when the admin has switched email on for the site, and the owner
+  for the poll): a nudge after 3 days
   without new answers to those who have not answered (once per round); "Decided"
   when the evening is final; a reminder 24 hours before, and another 30
   minutes before. Owners can also email everyone in the poll.
-- **Admin** (`/admin`): every user and their polls; add people to polls as
-  member or owner, remove them, delete a user and everything about them, and
-  send yourself a test of any email.
+- **Admin** (`/admin`): the site-wide email switch; every user and their
+  polls; add people to polls as member or owner, remove them, delete a user
+  and everything about them (their address comes off every list), and send
+  yourself a test of any email.
 
 Repeating polls start a new round automatically: the same days, N weeks later.
 One-off polls move to "Past" after their last day and are deleted 7 days later.
@@ -98,11 +111,13 @@ People who are in no poll are forgotten after 30 days.
 Everything is one JSON document, `polls.json`, in the site's Netlify Blobs store
 `podcast-poll` (Netlify dashboard > your project > Blobs). It survives redeploys.
 
-What is kept about people: the Google display name and email address, an
+What is kept about people: the email addresses on the polls' lists; for those
+who have signed in, the Google display name and email address, an
 account key (a one-way hash of the Google account ID that means nothing without
 `SESSION_SECRET`), when they joined and were last seen, their memberships and
-their answers. The email address is used only to send this site's emails and
-to check invites. Nothing else from Google is read. The admin can delete a
+their answers. The email address is used only to decide which polls someone
+can open, to send this site's emails, and to check invites. Nothing is stored
+about a Google account that is not on a list. Nothing else from Google is read. The admin can delete a
 user and all of it at any time; people in no poll are forgotten after 30 days.
 
 ## Settings

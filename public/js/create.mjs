@@ -123,8 +123,8 @@ export function createScreen(data) {
     h("div", { class: "field" }, h("span", {}, "Days"), hint, cal),
     finBox,
     h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in the poll"),
-    emailReady ? null : h("p", { class: "hint" }, "Email has not been set up for this site yet."),
-    h("p", { class: "hint" }, "After creating it, invite people from the poll's page."),
+    emailReady ? null : h("p", { class: "hint" }, "Email is off for this site at the moment."),
+    h("p", { class: "hint" }, "After creating it, add people's email addresses on the poll's page."),
     h("div", { class: "send" }, submit),
     status);
   fill($("screen"), formEl);

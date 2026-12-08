@@ -294,7 +294,7 @@ export function pollScreen(data) {
   function renderManage() {
     if (!P().manage) return fill(els.manage);
     const p = P();
-    const emailOff = v.emailReady ? null : h("p", { class: "note" }, "Email has not been set up for this site yet, so invites and emails cannot be sent.");
+    const emailOff = v.emailReady ? null : h("p", { class: "note" }, "Email is off for this site, so no invites, reminders or messages are sent.");
 
     // Settings: name, emails, automatic decision.
     const nameInput = h("input", { type: "text", value: p.name, maxLength: 60, "aria-label": "Poll name" });
@@ -332,26 +332,48 @@ export function pollScreen(data) {
       h("h3", {}, "Settings"),
       h("label", { class: "field" }, h("span", {}, "Name"), nameInput),
       h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in this poll"),
-      h("p", { class: "hint" }, "A nudge after 3 days without answers, the decision, and reminders a day and 30 minutes before."),
+      h("p", { class: "hint" }, "A nudge after 3 days without answers, the decision, and reminders a day and 30 minutes before.",
+        v.emailReady ? "" : " Email is off for the whole site at the moment, so nothing goes out yet."),
       finBox,
       h("button", { type: "submit", class: "btn primary", disabled: busy }, "Save settings"));
 
-    // Members and invites.
+    // Who may come in: the poll's list of addresses, and invites while email is on.
+    const label = (m) => m.name || m.email;
+    const allowInput = h("textarea", { id: "allowEmails", rows: 2, placeholder: "name@example.com, other@example.com",
+      "aria-label": "Email addresses to add", autocomplete: "off" });
+    const roleSel = h("select", { "aria-label": "Role for the new addresses" },
+      h("option", { value: "member" }, "Member"), h("option", { value: "owner" }, "Owner"));
     const emailInput = h("input", { type: "email", placeholder: "name@example.com", "aria-label": "Email address to invite", autocomplete: "off" });
     const members = h("div", { class: "panel" },
       h("h3", {}, "People"),
-      h("ul", { class: "members" }, ...(p.members || []).map((m) => h("li", {},
-        h("span", {}, h("b", {}, m.name), m.email ? h("small", {}, ` ${m.email}`) : m.pending ? h("small", {}, " (not signed in since v0.8.0)") : null, m.role === "owner" ? h("em", {}, "owner") : null),
-        m.id === v.me.key ? null : h("button", { type: "button", class: "btn quiet small", disabled: busy, "aria-label": `Remove ${m.name} from the poll`,
-          onclick: () => confirm(`Remove ${m.name} from “${p.name}”? Their answers go too, and they need a new invite to come back.`)
-            && manageAct({ action: "removeMember", pollId, userId: m.id }, `${m.name} was removed.`) }, "Remove")))),
-      (p.invites || []).length ? h("p", { class: "hint" }, "Invited, not yet accepted: ",
+      h("p", { class: "hint" }, "Only these addresses can sign in to this poll, with the Google account for that address."),
+      h("ul", { class: "members" }, ...(p.people || []).map((m) => h("li", {},
+        h("span", {},
+          h("b", {}, label(m)),
+          m.name && m.email ? h("small", {}, ` ${m.email}`) : null,
+          m.role === "owner" ? h("em", {}, "owner") : null,
+          m.legacy ? h("small", { class: "status" }, " answered before v0.8.0, not signed in since")
+            : !m.signedIn ? h("small", { class: "status" }, " not signed in yet") : null),
+        (m.email && m.email === v.me.email) || m.userId === v.me.key ? null
+          : h("button", { type: "button", class: "btn quiet small", disabled: busy, "aria-label": `Remove ${label(m)} from the poll`,
+            onclick: () => confirm(`Remove ${label(m)} from “${p.name}”? Their answers go too, and they cannot sign in to this poll until added again.`)
+              && manageAct(m.email ? { action: "disallow", pollId, email: m.email } : { action: "removeMember", pollId, userId: m.userId },
+                `${label(m)} was removed.`) }, "Remove")))),
+      h("form", { class: "allow", onsubmit: (e) => {
+        e.preventDefault();
+        manageAct({ action: "allow", pollId, emails: allowInput.value, role: roleSel.value },
+          (r) => `${r.added} ${r.added === 1 ? "address" : "addresses"} added${r.updated ? `, ${r.updated} updated` : ""}. They can sign in now.`);
+      } },
+        h("label", { class: "field" }, h("span", {}, "Add email addresses"), allowInput),
+        h("div", { class: "inline" }, roleSel, h("button", { type: "submit", class: "btn primary", disabled: busy }, "Add"))),
+      h("p", { class: "hint" }, "Separate several addresses with commas, spaces or new lines."),
+      v.emailReady && (p.invites || []).length ? h("p", { class: "hint" }, "Invited, not yet accepted: ",
         p.invites.map((i) => `${i.email} (until ${new Date(i.expiresAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })})`).join(", ")) : null,
-      h("form", { class: "inline", onsubmit: (e) => {
+      v.emailReady ? h("form", { class: "inline", onsubmit: (e) => {
         e.preventDefault();
         manageAct({ action: "invite", pollId, email: emailInput.value }, (r) => `Invite sent to ${r.invited}. The link works once, for 15 minutes.`);
-      } }, emailInput, h("button", { type: "submit", class: "btn primary", disabled: busy || !v.emailReady }, "Send invite")),
-      h("p", { class: "hint" }, "They must open the link within 15 minutes and sign in with the Google account for that address."));
+      } }, emailInput, h("button", { type: "submit", class: "btn", disabled: busy }, "Send invite")) : null,
+      v.emailReady ? h("p", { class: "hint" }, "Or email someone an invite: they must open the link within 15 minutes and sign in with the Google account for that address.") : null);
 
     // Email everyone.
     const subject = h("input", { type: "text", maxLength: 150, placeholder: `A message about “${p.name}”`, "aria-label": "Subject" });
@@ -380,7 +402,7 @@ export function pollScreen(data) {
         }
       } }, "Delete poll"));
 
-    fill(els.manage, h("h2", {}, "Manage this poll"), note(manageMsg.text, manageMsg.bad), emailOff, settings, members, mail, danger);
+    fill(els.manage, h("h2", {}, "Manage this poll"), note(manageMsg.text, manageMsg.bad), emailOff, settings, members, v.emailReady ? mail : null, danger);
   }
 
   // ---------- talking to the server ----------

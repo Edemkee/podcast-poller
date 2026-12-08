@@ -212,7 +212,9 @@ try {
       await page.locator("#accountName").getByText("Edem").waitFor();
       assert.match(await page.locator("#accountName").innerText(), /\(admin\)/);
       const cookie = (await context.cookies()).find((c) => c.name === "recnight_session");
-      assert.ok(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict" && cookie.expires === -1);
+      assert.ok(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict");
+      const days = (cookie.expires * 1000 - Date.now()) / 864e5;
+      assert.ok(days > 9.9 && days <= 10, `kept for 10 days (${days.toFixed(2)})`);
       assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), "{}");
       await page.getByRole("heading", { name: "Your polls" }).waitFor();
       const card = page.locator(".poll-card", { hasText: "Recording night" });
@@ -239,7 +241,10 @@ try {
       }
       assert.match(await day(2).innerText(), /Today/);
       assert.match(await page.locator(".people").innerText(), /Ana/, "Ana's old answer is still there");
-      assert.match(await page.locator(".members").innerText(), /Ana \(not signed in since v0\.8\.0\)/, "Ana is a member, named from her answer");
+      assert.match(await page.locator(".members").innerText(), /Ana answered before v0\.8\.0, not signed in since/, "Ana is a member, named from her answer");
+      assert.match(await page.locator("#manage").innerText(), /Email is off for this site/);
+      assert.equal(await page.getByRole("button", { name: "Send invite" }).count(), 0, "no invites while email is off");
+      assert.equal(await page.getByRole("heading", { name: "Email everyone in this poll" }).count(), 0);
       assert.deepEqual(await page.getByRole("tab").allInnerTexts().then((t) => t.map((x) => x.split("\n")[0])), ["This week", "Next week"]);
       ok(`${tag} the poll: its own address, back link, 7 days + “Can't make this week”, ${size.columns} column(s), past days locked, old answers kept`);
 
@@ -299,25 +304,26 @@ try {
         assert.match(await page.locator("#daysHint").innerText(), /pick days between 9 Nov and 15 Nov/);
         ok(`${tag} a weekly poll's days must fit in one week, and the form says so`);
 
-        // ---- inviting someone
+        // ---- the poll's list of addresses (email is off)
         await page.goto(boardUrl);
         await page.getByRole("heading", { name: "Manage this poll" }).waitFor();
-        await page.getByLabel("Email address to invite").fill("bea@example.com");
-        await page.getByRole("button", { name: "Send invite" }).click();
-        await page.getByText("Invite sent to bea@example.com").waitFor();
-        const invite = mailsTo("bea@example.com").at(-1);
-        assert.match(invite.subject, /invited to “Board games”/);
-        const link = /(http:\/\/localhost:\d+\/invite\/[\w-]+)/.exec(invite.text)[1];
+        await page.getByLabel("Email addresses to add").fill("Bea@Example.com,\nnope");
+        await page.getByRole("button", { name: "Add", exact: true }).click();
+        await page.getByText("“nope” does not look like an email address.").waitFor();
+        await page.getByLabel("Email addresses to add").fill("Bea@Example.com,\ndora@example.com");
+        await page.getByRole("button", { name: "Add", exact: true }).click();
+        await page.getByText("2 addresses added. They can sign in now.").waitFor();
+        assert.match(await page.locator(".members").innerText(), /bea@example\.com not signed in yet/);
+        assert.equal(mails.length, 0, "nothing was emailed");
 
         const beaCtx = await newContext(view);
         extra.push(beaCtx);
         const bea = await beaCtx.newPage();
         bea.on("dialog", (d) => d.accept());
-        await bea.goto(link);
-        await bea.getByRole("heading", { name: "You're invited to “Board games”" }).waitFor();
-        assert.match(await bea.locator(".lede").innerText(), /Edem invited you\. Sign in with the Google account for b•••@example\.com/);
+        await bea.goto(url);
         await google(bea, "carl-id", "Carl", "carl@example.com");
-        await bea.getByText("This invite was sent to b•••@example.com").waitFor();
+        await bea.getByText("carl@example.com is not on the list for any poll.").waitFor();
+        assert.equal((await api(bea)).status, 401, "not signed in");
         await google(bea, "bea-id", "Bea", "bea@example.com");
         await bea.waitForURL(boardUrl);
         await bea.locator("#answer").waitFor();
@@ -327,9 +333,9 @@ try {
         await bea.locator("#submit").click();
         await bea.getByText("Submitted as Bea. Your answer is saved.").waitFor();
         await shot(page, `${size.label}-5-manage`);
-        ok(`${tag} invites: emailed link, wrong Google account refused, right one lands in the poll as a member`);
+        ok(`${tag} access list: the owner adds addresses (no email needed); a Google account not on a list is refused, a listed one lands in the poll`);
 
-        // the owner sees Bea, makes the leading slot final, and emails everyone
+        // the owner makes the leading slot final
         await page.reload();
         await page.locator(".people").getByText("Bea").waitFor();
         assert.match(await page.locator(".members").innerText(), /Bea bea@example\.com/);
@@ -338,22 +344,59 @@ try {
         await bea.reload();
         assert.match(await bea.locator("#verdict h1").innerText(), /Decided: Friday 20:00/);
         assert.equal(await bea.getByRole("button", { name: /Edit Edem/ }).count(), 0);
+        assert.equal(mails.length, 0, "email is off: no “Decided” email");
+        ok(`${tag} the owner makes the leading slot final`);
+
+        // ---- the admin switches email on
+        await page.getByRole("link", { name: "Admin" }).click();
+        await page.getByRole("heading", { name: "Admin" }).waitFor();
+        await page.getByLabel("Email template").selectOption("soon");
+        await page.getByRole("button", { name: "Send me a test" }).click();
+        await page.getByText("Test email sent to admin-google-id@example.com.").waitFor();
+        assert.match(mails.at(-1).subject, /^\[Test\] Starting soon/, "tests work while email is off");
+        assert.equal(await page.locator("#emailSwitch").isChecked(), false);
+        await page.locator("#emailSwitch").check();
+        await page.getByText("Email is on.").waitFor();
+        ok(`${tag} admin: a test email while email is off, then the switch on`);
+
+        // invites, now that email is on
+        await page.goto(boardUrl);
+        await page.getByLabel("Email address to invite").fill("eve@example.com");
+        await page.getByRole("button", { name: "Send invite" }).click();
+        await page.getByText("Invite sent to eve@example.com").waitFor();
+        const invite = mailsTo("eve@example.com").at(-1);
+        assert.match(invite.subject, /invited to “Board games”/);
+        const link = /(http:\/\/localhost:\d+\/invite\/[\w-]+)/.exec(invite.text)[1];
+        const eveCtx = await newContext(view);
+        extra.push(eveCtx);
+        const eve = await eveCtx.newPage();
+        await eve.goto(link);
+        await eve.getByRole("heading", { name: "You're invited to “Board games”" }).waitFor();
+        assert.match(await eve.locator(".lede").innerText(), /Edem invited you\. Sign in with the Google account for e•••@example\.com/);
+        await google(eve, "carl-id", "Carl", "carl@example.com");
+        await eve.getByText("This invite was sent to e•••@example.com").waitFor();
+        await google(eve, "eve-id", "Eve", "eve@example.com");
+        await eve.waitForURL(boardUrl);
+        await eve.locator("#answer").waitFor();
+        await page.reload();
+        assert.match(await page.locator(".members").innerText(), /Eve eve@example\.com/, "an accepted invite puts the address on the list");
+        ok(`${tag} with email on, invites: emailed link, wrong Google account refused, the right one joins the list`);
+
+        // emails everyone, and the 15-minute job reminds everyone 30 minutes before Friday 20:00
         await page.getByLabel("Subject").fill("Snacks");
         await page.getByLabel("Message").fill("Bring snacks!");
         await page.getByRole("button", { name: "Send email" }).click();
-        await page.getByText("Sent to 2 people.").waitFor();
+        await page.getByText("Sent to 3 people.").waitFor();
         assert.equal(mailsTo("bea@example.com").at(-1).subject, "Snacks");
-        ok(`${tag} the owner makes the leading slot final and emails everyone in the poll`);
-
-        // emails on: the 15-minute job reminds everyone 30 minutes before Friday 20:00
         await page.locator("#notify").check();
         await page.getByRole("button", { name: "Save settings" }).click();
         await page.getByText("Saved.").waitFor();
         const before = mails.length;
         await tick(url, "2026-11-13T18:35:00Z"); // 19:35 in Budapest, 25 minutes before
         const soon = mails.slice(before).filter((m) => /Starting soon, at 20:00/.test(m.subject));
-        assert.deepEqual(soon.map((m) => m.to).sort(), ["admin-google-id@example.com", "bea@example.com"]);
-        ok(`${tag} with emails on, the job sends the 30-minute reminder to everyone`);
+        assert.deepEqual(soon.map((m) => m.to).sort(), ["admin-google-id@example.com", "bea@example.com", "eve@example.com"],
+          "everyone who has signed in (Dora has not)");
+        ok(`${tag} the owner emails everyone; with the poll's emails on, the job sends the 30-minute reminder`);
 
         // the list: two polls, filters
         await page.goto(url);
@@ -365,46 +408,41 @@ try {
         await page.getByText("No past polls.").waitFor();
         ok(`${tag} the poll list: filter by part of the name or address; active and past tabs`);
 
-        // removing Bea: she loses access
+        // removing Bea: off the list, signed out, cannot sign back in
         await page.goto(boardUrl);
         await page.getByRole("button", { name: "Remove Bea from the poll" }).click();
         await page.getByText("Bea was removed.").waitFor();
         await bea.reload();
-        await bea.getByRole("heading", { name: "Poll not found" }).waitFor();
-        await bea.goto(url);
-        await bea.getByText("You are not in any poll yet").waitFor();
-        ok(`${tag} removing a member: they keep their account but lose the poll`);
+        await bea.getByRole("heading", { name: "Sign in" }).waitFor();
+        await google(bea, "bea-id", "Bea", "bea@example.com");
+        await bea.getByText("bea@example.com is not on the list for any poll.").waitFor();
+        ok(`${tag} removing someone takes their address off the list: signed out, and cannot sign back in`);
 
-        // ---- the admin dashboard
+        // ---- the admin puts Bea back, then deletes her
         await page.getByRole("link", { name: "Admin" }).click();
         await page.getByRole("heading", { name: "Admin" }).waitFor();
         const beaRow = page.locator(".users > li", { hasText: "bea@example.com" });
         await beaRow.getByLabel("Poll to add Bea to").selectOption({ label: "Board games" });
         await beaRow.getByRole("button", { name: "Add to poll" }).click();
         await page.getByText("Bea was added.").waitFor();
-        await bea.goto(boardUrl);
-        await bea.locator("#answer").waitFor();
+        await google(bea, "bea-id", "Bea", "bea@example.com");
+        await bea.waitForURL(boardUrl);
         await shot(page, `${size.label}-6-admin`);
-        await page.getByLabel("Email template").selectOption("soon");
-        await page.getByRole("button", { name: "Send to me" }).click();
-        await page.getByText("Test email sent to admin-google-id@example.com.").waitFor();
-        assert.match(mails.at(-1).subject, /^\[Test\] Starting soon/);
         await page.locator(".users > li", { hasText: "bea@example.com" }).getByRole("button", { name: "Delete Bea" }).click();
         await page.getByText("Bea was deleted.").waitFor();
         await bea.reload();
         await bea.getByRole("heading", { name: "Sign in" }).waitFor();
-        ok(`${tag} admin: adds a user to a poll, sends a test email, deletes a user (who is signed out)`);
+        ok(`${tag} admin: adds a user back to a poll (and its list), deletes a user (who is signed out)`);
 
-        // a stranger sees nothing
+        // a stranger cannot even sign in
         const strangerCtx = await newContext(view);
         extra.push(strangerCtx);
         const stranger = await strangerCtx.newPage();
-        await signIn(stranger, url, "stranger-id", "Stranger");
-        await stranger.getByText("You are not in any poll yet").waitFor();
         await stranger.goto(boardUrl);
-        await stranger.getByRole("heading", { name: "Poll not found" }).waitFor();
-        assert.equal((await api(stranger, "?view=admin")).status, 403);
-        ok(`${tag} a stranger with a Google account sees no poll, even with its address`);
+        await google(stranger, "stranger-id", "Stranger");
+        await stranger.getByText("stranger-id@example.com is not on the list for any poll.").waitFor();
+        assert.equal((await api(stranger)).status, 401);
+        ok(`${tag} a stranger with a Google account cannot sign in, even with a poll's address`);
 
         await page.getByRole("button", { name: "Sign out" }).click();
         await page.getByRole("heading", { name: "Sign in" }).waitFor();
@@ -456,8 +494,8 @@ try {
       const context = await newContext({ viewport, hasTouch: viewport.width < 768 }, { stubWidget: true });
       const first = await context.newPage();
       const name = `Person ${++account}`;
+      await post(adminPage, { action: "allow", pollId: created.json.pollId, emails: `journey-${account}@example.com` });
       await signIn(first, url, `journey-${account}`, name);
-      await post(adminPage, { action: "setRole", pollId: created.json.pollId, userId: accountKey(`journey-${account}`, SECRET), role: "member" });
       await first.close();
       if (block) await context.route("https://challenges.cloudflare.com/**", (route) => route.abort());
       const page = await context.newPage();

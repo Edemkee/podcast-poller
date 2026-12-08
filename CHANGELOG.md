@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.9.0 - 2026-12-08
+
+Minor: access lists, an email switch, and longer sign-ins.
+
+### Added
+- Each poll has a list of the email addresses allowed in, as member or owner. Owners paste several at once under People > "Add email addresses", and remove them. Only addresses on some poll's list (and admins) can sign in; nothing is stored about anyone else. Someone taken off every list is signed out at their next request.
+- A site-wide email switch on the Admin page, off by default. While it is off, nothing is emailed (invites, reminders, nudges, "Decided", messages) and reminders that fall due are not sent later; polls still decide automatically. Test emails to yourself work either way.
+- On a new site with no admin set, the first sign-in shows the person's account key to put into `ADMIN_KEYS`.
+
+### Changed
+- Signing in lasts 10 days on that browser (it used to end when the browser closed, or after 12 hours).
+- Invites appear only while email is on; accepting one puts the address on the poll's list. Removing someone, deleting a user and the admin's roles all keep the lists in step.
+- Expired invites are no longer listed as pending.
+
 ## v0.8.0 - 2026-12-04
 
 Minor: several polls, invites, emails, deciding, and an admin page. Adding people no longer needs a deploy.

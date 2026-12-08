@@ -5,7 +5,7 @@ import { runNotifications, STALE_DAYS } from "../src/notify.mjs";
 import { turnstileVerifier } from "../src/turnstile.mjs";
 import { googleVerifier } from "../src/google.mjs";
 import { mailgunMailer, sendEach } from "../src/mailer.mjs";
-import { accountKey, readSession, sessionCookie, COOKIE, SESSION_HOURS } from "../src/session.mjs";
+import { accountKey, readSession, sessionCookie, COOKIE, SESSION_DAYS } from "../src/session.mjs";
 import { zonedToUtc, daysBetween, isDate, weekdayOf } from "../src/time.mjs";
 import { currentRound, roundDates, slugify } from "../src/model.mjs";
 import { TEMPLATE_NAMES } from "../src/emails.mjs";
@@ -56,6 +56,8 @@ async function as(store, opts, sub, name, extra) {
   assert.equal(r.status, 200, r.json.error);
   return { ...opts, cookie: cookieOf(r.setCookie), goto: r.json.goto };
 }
+// The admin puts addresses on a poll's access list.
+const allow = (store, opts, pollId, emails, role) => handle(store, "POST", { action: "allow", pollId, emails, ...(role ? { role } : {}) }, opts);
 const get = (store, opts, query = {}) => handle(store, "GET", null, { ...opts, query });
 const post = (store, opts, body) => handle(store, "POST", body, opts);
 let n = 0;
@@ -113,19 +115,63 @@ let r;
   assert.equal(r.status, 401); assert.match(r.json.error, /no verified email/);
   assert.equal(s.peek(), null, "failed sign-ins store nothing");
   r = await post(s, t0, { action: "signin", credential: "google:ana:Ana:Ana@Example.COM", human: HUMAN });
-  assert.equal(r.status, 200);
+  assert.equal(r.status, 403, "not on any poll's list");
+  assert.match(r.json.error, /ana@example\.com is not on the list for any poll/);
+  assert.equal(r.setCookie, undefined);
+  assert.equal(s.peek(), null, "nothing is stored about someone not on a list");
+  r = await post(s, { ...t0, admins: [] }, { action: "signin", credential: "google:ana:Ana", human: HUMAN });
+  assert.equal(r.status, 403);
+  assert.ok(r.json.error.includes(`account key ${key("ana")} into ADMIN_KEYS`), "a new site tells its first visitor their key");
+  r = await post(s, t0, { action: "signin", credential: `google:${ADMIN}:Edem:Edem@Example.COM`, human: HUMAN });
+  assert.equal(r.status, 200, "admins always may");
   assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Strict/); assert.match(r.setCookie, /Secure/);
-  assert.doesNotMatch(r.setCookie, /Max-Age|Expires/);
-  const u = s.peek().users[key("ana")];
+  assert.match(r.setCookie, new RegExp(`Max-Age=${10 * 86400}(;|$)`), "kept by the browser for 10 days");
+  const u = s.peek().users[ADMIN_KEY];
   assert.deepEqual(Object.keys(u).sort(), ["createdAt", "email", "id", "lastSeen", "name"]);
-  assert.equal(u.email, "ana@example.com");
-  assert.ok(!JSON.stringify(s.peek()).includes('"ana"'), "the Google account id is stored only as a hash");
+  assert.equal(u.email, "edem@example.com");
+  assert.ok(!JSON.stringify(s.peek()).includes(`"${ADMIN}"`), "the Google account id is stored only as a hash");
+  const boss = { ...t0, cookie: cookieOf(r.setCookie) };
+  r = await get(s, boss);
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.json.polls, []);
+  assert.equal(r.json.me.canCreate, true);
+  r = await post(s, boss, { action: "createPoll", name: "Club", cadence: 1, dates: ["2026-12-09"] }); // weekly, so it outlives the 10 days
+  const club = r.json.pollId;
+  assert.deepEqual(s.peek().polls[club].access, { "edem@example.com": "owner" }, "the creator's address is on the list");
+  r = await allow(s, boss, club, "Ana@Example.com, ben@example.com\nnot an email");
+  assert.equal(r.status, 400); assert.match(r.json.error, /“not” does not look like an email address/);
+  r = await allow(s, boss, club, "Ana@Example.com, ben@example.com;\n ana@example.com ");
+  assert.equal(r.status, 200, r.json.error);
+  assert.equal(r.json.added, 2, "several at once, duplicates once");
+  r = await post(s, t0, { action: "signin", credential: "google:ana:Ana:Ana@Example.COM", human: HUMAN });
+  assert.equal(r.status, 200, "on a list now");
   const ana = { ...t0, cookie: cookieOf(r.setCookie) };
   r = await get(s, ana);
-  assert.equal(r.status, 200);
-  assert.deepEqual(r.json.polls, [], "signed in but in no poll: sees nothing");
+  assert.deepEqual(r.json.polls.map((x) => [x.name, x.role]), [["Club", "member"]]);
   assert.equal(r.json.me.canCreate, false);
-  ok("signing in needs the human check and Google with a verified email (no password); the user record holds id, email and name");
+  // A ten-day session: still valid on day 9, refused on day 10.
+  r = await get(s, { ...ana, now: new Date(Date.parse(T0) + 9 * 864e5) });
+  assert.equal(r.status, 200);
+  r = await get(s, { ...ana, now: new Date(Date.parse(T0) + 10 * 864e5) });
+  assert.equal(r.status, 401, "after 10 days: sign in with Google again");
+  // Taken off the list: out of the poll at once, and signed out at the next request.
+  r = await post(s, ana, { action: "vote", pollId: club, round: 0, human: HUMAN, slots: { "2026-12-09": ["20:00"] } });
+  assert.equal(r.status, 200);
+  r = await post(s, ana, { action: "disallow", pollId: club, email: "ben@example.com" });
+  assert.equal(r.status, 403, "members cannot change the list");
+  r = await post(s, ana, { action: "allow", pollId: club, emails: "x@example.com" });
+  assert.equal(r.status, 403);
+  r = await post(s, boss, { action: "disallow", pollId: club, email: "edem@example.com" });
+  assert.equal(r.status, 400, "the last owner stays"); assert.match(r.json.error, /needs an owner/);
+  r = await post(s, boss, { action: "disallow", pollId: club, email: "ANA@example.com" });
+  assert.equal(r.status, 200);
+  assert.deepEqual(s.peek().polls[club].rounds["0"].responses, {}, "their answers go too");
+  r = await get(s, ana);
+  assert.equal(r.status, 401); assert.match(r.json.error, /no longer on the list/);
+  assert.match(r.setCookie, /Max-Age=0/);
+  r = await post(s, t0, { action: "signin", credential: "google:ana:Ana:Ana@Example.COM", human: HUMAN });
+  assert.equal(r.status, 403, "and cannot sign in again");
+  ok("signing in needs the human check, Google with a verified email, and the address on a poll's list (admins excepted); 10-day cookie; owners add several addresses at once and take them off, which signs that person out");
 }
 
 // ---------- the poll from before: carried over ----------
@@ -136,16 +182,22 @@ const legacy = { polls: {
     old: { id: "old", name: "Old", slots: { "2026-12-11": ["19:00"] }, updatedAt: "2026-12-07T10:00:00Z" } } },
 } };
 const s = memoryStore(structuredClone(legacy));
-const ana = await as(s, t0, "ana-id", "Ana");
-r = await get(s, ana);
+r = await post(s, t0, signinBody("ana-id", "Ana"));
+assert.equal(r.status, 403, "answering before is not enough: the address must be on the list");
+const admin = await as(s, t0, ADMIN, "Edem Kee");
+r = await get(s, admin);
 assert.equal(s.peek().version, 2, "migrated on first use");
 assert.equal(r.json.polls.length, 1);
 const legacyPoll = r.json.polls[0];
 assert.equal(legacyPoll.name, "Recording night");
-assert.equal(legacyPoll.role, "member", "who answered before keeps access");
 assert.equal(legacyPoll.cadence, 1);
-assert.match(legacyPoll.url, new RegExp(`^/p/poll/recording-night-${legacyPoll.id}$`), "no creator name yet");
-const admin = await as(s, t0, ADMIN, "Edem Kee");
+assert.deepEqual(s.peek().polls[legacyPoll.id].access, { "admin-google-id@example.com": "owner" }, "the admin's address joins the list");
+assert.equal(s.peek().settings.email, false, "email starts switched off");
+r = await allow(s, admin, legacyPoll.id, ["ana-id@example.com", "ben-id@example.com"]);
+assert.equal(r.status, 200);
+const ana = await as(s, t0, "ana-id", "Ana");
+r = await get(s, ana);
+assert.equal(r.json.polls[0].role, "member", "listed, and their old answers are theirs");
 r = await get(s, admin, { view: "poll", id: legacyPoll.id });
 assert.equal(r.json.poll.url, `/p/edem-kee/recording-night-${legacyPoll.id}`, "the admin's name goes into the address at their first sign-in");
 assert.equal(r.json.poll.role, "owner");
@@ -153,12 +205,19 @@ const thisRound = r.json.poll.rounds[0];
 assert.deepEqual(thisRound.dates, ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]);
 assert.equal(Object.keys(thisRound.responses).length, 3, "answers kept");
 assert.equal(r.json.poll.rounds[1].start, "2026-12-14", "and next week's round");
-assert.deepEqual(r.json.poll.members.map((m) => m.role).sort(), ["member", "member", "owner"]);
+assert.deepEqual(r.json.poll.people.map((m) => [m.email, m.role, m.signedIn]), [
+  ["admin-google-id@example.com", "owner", true], ["ana-id@example.com", "member", true], [null, "member", false], ["ben-id@example.com", "member", false]]);
+assert.deepEqual(r.json.poll.people[2], { email: null, role: "member", name: "Ben", userId: key("ben-id"), signedIn: false, legacy: true },
+  "Ben answered before v0.8 and has not signed in since: shown by the name on his answer until he does");
+assert.equal(r.json.poll.people.find((m) => m.email === "ana-id@example.com").name, "Ana");
 ok("the old weekly poll becomes the admin's weekly “Recording night”, with its answers and its people");
 
 const pid = legacyPoll.id;
 
 // ---------- who sees what ----------
+// A stranger: on another poll's list, not this one's.
+r = await post(s, admin, { action: "createPoll", name: "Elsewhere", cadence: 0, dates: ["2026-12-09"] });
+await allow(s, admin, r.json.pollId, "stranger@example.com");
 const stranger = await as(s, t0, "stranger", "Stranger");
 r = await get(s, stranger, { view: "poll", id: pid });
 assert.equal(r.status, 404, "not a member: the poll does not exist for them");
@@ -167,7 +226,7 @@ assert.equal(r.status, 403);
 r = await get(s, ana, { view: "poll", id: pid });
 assert.equal(r.status, 200);
 assert.equal(r.json.poll.manage, false);
-assert.equal(r.json.poll.members, undefined, "members' emails only for owners");
+assert.equal(r.json.poll.people, undefined, "the list of addresses only for owners");
 const mineA = r.json.poll.rounds[0].responses.a1;
 assert.deepEqual([mineA.mine, mineA.editable], [true, true]);
 assert.deepEqual([r.json.poll.rounds[0].responses.b1.mine, r.json.poll.rounds[0].responses.b1.editable], [false, false]);
@@ -238,11 +297,26 @@ assert.deepEqual(roundDates(fortnight, 3), ["2027-01-21", "2027-01-28"]);
 ok("creating polls: owners and admins only; name, cadence (one time, 1–4 weeks), days within 90 days and one stretch, finalization; address /p/<creator>/<name>-<id>");
 
 r = await get(s, admin);
-assert.deepEqual(r.json.polls.map((p) => p.name).sort(), ["Board games", "Fortnightly", "Recording night"]);
+assert.deepEqual(r.json.polls.map((p) => p.name).sort(), ["Board games", "Elsewhere", "Fortnightly", "Recording night"]);
 assert.equal(r.json.me.canCreate, true);
 r = await get(s, ana);
 assert.deepEqual(r.json.polls.map((p) => p.name), ["Recording night"], "only their polls");
 ok("each person's list holds only their polls; the admin's holds all");
+
+// ---------- the email switch ----------
+r = await post(s, admin, { action: "invite", pollId: once.pollId, email: "cili@example.com" });
+assert.equal(r.status, 403, "email is off"); assert.match(r.json.error, /switched off/);
+r = await post(s, admin, { action: "sendEmail", pollId: pid, message: "hi" });
+assert.equal(r.status, 403);
+r = await get(s, admin);
+assert.equal(r.json.emailReady, false);
+r = await post(s, ana, { action: "setEmail", on: true });
+assert.equal(r.status, 403, "only admins switch email on");
+r = await post(s, admin, { action: "setEmail", on: true });
+assert.equal(r.status, 200);
+r = await get(s, admin, { view: "admin" });
+assert.deepEqual([r.json.emailSwitch, r.json.emailConfigured, r.json.emailReady], [true, true, true]);
+ok("email is off until an admin switches it on: no invites, no messages");
 
 // ---------- invites ----------
 mail.sent.length = 0;
@@ -274,6 +348,7 @@ r = await post(s, at("2026-12-08T12:16:00Z"), signinBody("cili", "Cili", { crede
 assert.equal(r.status, 410, "15 minutes later"); assert.match(r.json.error, /expired/);
 const cili = await as(s, at("2026-12-08T12:10:00Z"), "cili", "Cili", { credential: "google:cili:Cili:cili@example.com", invite: token });
 assert.equal(cili.goto, once.url);
+assert.equal(s.peek().polls[once.pollId].access["cili@example.com"], "member", "the invited address joins the list");
 r = await post(s, at("2026-12-08T12:11:00Z"), signinBody("cili", "Cili", { credential: "google:cili:Cili:cili@example.com", invite: token }));
 assert.equal(r.status, 410); assert.match(r.json.error, /already been used/);
 r = await get(s, cili);
@@ -284,7 +359,7 @@ ok("invites: owners only, by email, one use, 15 minutes, only for the Google acc
 
 // ---------- members and the owner's tools ----------
 r = await get(s, admin, { view: "poll", id: once.pollId });
-assert.deepEqual(r.json.poll.members.map((m) => [m.name, m.email, m.role]), [["Edem Kee", "admin-google-id@example.com", "owner"], ["Cili", "cili@example.com", "member"]]);
+assert.deepEqual(r.json.poll.people.map((m) => [m.name, m.email, m.role]), [["Edem Kee", "admin-google-id@example.com", "owner"], ["Cili", "cili@example.com", "member"]]);
 r = await post(s, cili, { action: "vote", pollId: once.pollId, round: 0, human: HUMAN, slots: { "2026-12-09": ["20:00"] } });
 assert.equal(r.status, 200);
 r = await post(s, admin, { action: "removeMember", pollId: once.pollId, userId: ADMIN_KEY });
@@ -293,7 +368,8 @@ r = await post(s, admin, { action: "removeMember", pollId: once.pollId, userId: 
 assert.equal(r.status, 200);
 assert.equal(Object.keys(s.peek().polls[once.pollId].rounds["0"].responses).length, 0, "their answers go too");
 r = await get(s, cili, { view: "poll", id: once.pollId });
-assert.equal(r.status, 404, "no access until invited again");
+assert.equal(r.status, 401, "off every list: signed out");
+assert.equal(s.peek().polls[once.pollId].access["cili@example.com"], undefined, "removing someone takes their address off the list");
 
 mail.sent.length = 0;
 r = await post(s, ana, { action: "sendEmail", pollId: pid, message: "hi" });
@@ -337,6 +413,7 @@ r = await post(s, ana, { action: "setRole", pollId: biweekly, userId: key("ana-i
 assert.equal(r.status, 403, "only admins");
 r = await post(s, admin, { action: "setRole", pollId: biweekly, userId: key("ana-id"), role: "owner" });
 assert.equal(r.status, 200);
+assert.equal(s.peek().polls[biweekly].access["ana-id@example.com"], "owner", "roles go onto the list too");
 r = await get(s, ana);
 assert.equal(r.json.me.canCreate, true, "owning a poll lets you create polls");
 r = await post(s, admin, { action: "setRole", pollId: biweekly, userId: "no-such-user", role: "member" });
@@ -346,8 +423,9 @@ assert.equal(r.status, 200);
 r = await get(s, ana, { view: "poll", id: biweekly });
 assert.equal(r.status, 404);
 mail.sent.length = 0;
+await post(s, admin, { action: "setEmail", on: false });
 for (const template of TEMPLATE_NAMES) {
-  r = await post(s, admin, { action: "testEmail", template });
+  r = await post(s, admin, { action: "testEmail", template }); // works with the switch off
   assert.equal(r.status, 200, template);
 }
 assert.equal(mail.sent.length, TEMPLATE_NAMES.length);
@@ -358,6 +436,7 @@ r = await post(s, admin, { action: "deleteUser", userId: key("ben-id") });
 assert.equal(r.status, 200);
 assert.ok(!JSON.stringify(s.peek()).includes("ben-id@example.com"), "their email is gone");
 assert.ok(!JSON.stringify(s.peek()).includes(key("ben-id")), "and every trace of their key: answers, memberships");
+assert.ok(!Object.values(s.peek().polls).some((x) => x.access["ben-id@example.com"]), "and their address is off every list");
 r = await get(s, ben);
 assert.equal(r.status, 401, "their session ends");
 ok("admin: sees all users, assigns and removes roles, sends every template as a test to themselves, deletes a user completely");
@@ -367,15 +446,13 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   const store = memoryStore();
   const m = fakeMailer();
   const boss = await as(store, at(T0), ADMIN, "Edem");
-  const people = [];
-  for (const who of ["p1", "p2", "p3"]) {
-    const o = await as(store, at(T0), who, who.toUpperCase());
-    people.push(o);
-  }
   r = await post(store, boss, { action: "createPoll", name: "Pod", cadence: 0, dates: ["2026-12-10", "2026-12-11"], notify: true,
     finalizeAt: { date: "2026-12-09", time: "18:00" } });
   const pod = r.json.pollId;
-  for (const who of ["p1", "p2", "p3"]) await post(store, boss, { action: "setRole", pollId: pod, userId: key(who), role: "member" });
+  await allow(store, boss, pod, "p1@example.com p2@example.com p3@example.com");
+  const people = [];
+  for (const who of ["p1", "p2", "p3"]) people.push(await as(store, at(T0), who, who.toUpperCase()));
+  await post(store, boss, { action: "setEmail", on: true });
   const tick = (iso) => runNotifications(store, { now: new Date(iso), tz: "Europe/Budapest", admins: [ADMIN_KEY], mailer: m, baseUrl: "https://poll.example" });
   const sentTo = () => m.sent.map((x) => x.to.slice(0, 2)).sort();
 
@@ -422,11 +499,12 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   const store = memoryStore();
   const m = fakeMailer();
   const boss = await as(store, at(T0), ADMIN, "Edem");
-  const a = await as(store, at(T0), "qa", "QA");
-  await as(store, at(T0), "qb", "QB");
   r = await post(store, boss, { action: "createPoll", name: "Weekly", cadence: 1, dates: ["2026-12-12", "2026-12-13"], notify: true });
   const wk = r.json.pollId;
-  for (const who of ["qa", "qb"]) await post(store, boss, { action: "setRole", pollId: wk, userId: key(who), role: "member" });
+  await allow(store, boss, wk, ["qa@example.com", "qb@example.com"]);
+  const a = await as(store, at(T0), "qa", "QA");
+  await as(store, at(T0), "qb", "QB");
+  await post(store, boss, { action: "setEmail", on: true });
   const tick = (iso, extra = {}) => runNotifications(store, { now: new Date(iso), tz: "Europe/Budapest", admins: [ADMIN_KEY], mailer: m, baseUrl: "", ...extra });
   await tick(T0); // opens the rounds
   await post(store, a, { action: "vote", pollId: wk, round: 0, human: HUMAN, slots: { "2026-12-13": ["19:00"] } });
@@ -451,16 +529,27 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   // The next week's round has its own finalization, a week later.
   r = await get(store, a, { view: "poll", id: wk });
   assert.deepEqual(r.json.poll.rounds[1].finalizeOn, { date: "2026-12-19", time: "10:00" });
-  ok(`a nudge after ${STALE_DAYS} days without answers to those who have not answered, once; with emails off, finalization still happens and nothing is sent`);
+  // The site-wide switch off: nothing is sent, and what was due is not sent later either.
+  await post(store, boss, { action: "updatePoll", pollId: wk, notify: true });
+  await post(store, boss, { action: "setEmail", on: false });
+  m.sent.length = 0;
+  await tick("2026-12-13T17:30:00Z"); // 30 minutes before Sunday 19:00
+  assert.equal(m.sent.length, 0, "switched off");
+  await post(store, boss, { action: "setEmail", on: true });
+  await tick("2026-12-13T17:45:00Z");
+  assert.equal(m.sent.length, 0, "no backlog after switching on");
+  ok(`a nudge after ${STALE_DAYS} days without answers to those who have not answered, once; with emails off (per poll or for the site), finalization still happens and nothing is sent, then or later`);
 }
 
 {
   // A one-time poll is "past" after its last day and deleted a week later; people in no poll are forgotten after 30 days.
   const store = memoryStore();
   const boss = await as(store, at(T0), ADMIN, "Edem");
-  await as(store, at(T0), "drifter", "Drifter");
   r = await post(store, boss, { action: "createPoll", name: "Once", cadence: 0, dates: ["2026-12-09"] });
   const onceId = r.json.pollId;
+  await allow(store, boss, onceId, "drifter@example.com");
+  await as(store, at(T0), "drifter", "Drifter");
+  await post(store, boss, { action: "disallow", pollId: onceId, email: "drifter@example.com" });
   const later = async (iso) => get(store, await as(store, at(iso), ADMIN, "Edem"));
   r = await later("2026-12-10T12:00:00Z");
   assert.equal(r.json.polls.find((p) => p.id === onceId).past, true);
@@ -482,8 +571,11 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   const cookie = cookieOf(sessionCookie({ key: "k", name: "Ana" }, ctx));
   assert.deepEqual(readSession(cookie, ctx), { key: "k", name: "Ana" });
   assert.deepEqual(readSession(`other=1; ${cookie}; x=y`, ctx), { key: "k", name: "Ana" });
-  assert.equal(readSession(cookie.replace(/.$/, (c) => (c === "A" ? "B" : "A")), ctx), null, "tampered");
-  assert.equal(readSession(cookie, { ...ctx, nowMs: ctx.nowMs + SESSION_HOURS * 3600e3 }), null, "expired");
+  // (Not the last character: in base64 it can hold only padding bits.)
+  const flip = (str, i) => str.slice(0, i) + (str[i] === "A" ? "B" : "A") + str.slice(i + 1);
+  assert.equal(readSession(flip(cookie, cookie.length - 5), ctx), null, "tampered signature");
+  assert.equal(readSession(flip(cookie, cookie.indexOf("=") + 3), ctx), null, "tampered payload");
+  assert.equal(readSession(cookie, { ...ctx, nowMs: ctx.nowMs + SESSION_DAYS * 864e5 }), null, "expired");
   assert.equal(readSession(cookie, { ...ctx, secret: "other" }), null, "another secret");
   assert.notEqual(accountKey("same", "secret-a"), accountKey("same", "secret-b"));
   ok("session cookies: signed, expiring, found among other cookies; account keys depend on the secret");

@@ -43,7 +43,7 @@ export async function signInScreen({ signin, invite }) {
     gsi,
     status,
     h("p", { class: "privacy" },
-      "Only your Google name and email address are used: the name is shown with your answers, the email is for invites and reminders. Nothing else from your Google account is read."));
+      "Only your Google name and email address are used: the name is shown with your answers; the email decides which polls you can open, and is used for reminders. Nothing else from your Google account is read. You stay signed in on this browser for 10 days, or until you sign out."));
   fill($("screen"), section);
   placeHuman(section);
 
