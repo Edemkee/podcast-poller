@@ -25,13 +25,17 @@ async function start() {
   if (path === "/") [params, screen] = [{}, homeScreen];
   else if (path === "/new") [params, screen] = [{}, createScreen];
   else if (path === "/admin") [params, screen] = [{ view: "admin" }, adminScreen];
-  else if (poll) [params, screen] = [{ view: "poll", id: poll[1].split("-").pop() }, pollScreen];
+  else if (poll) {
+    // ?as=member or ?as=owner: "View as", for admins and owners (the server ignores it otherwise).
+    const as = new URLSearchParams(location.search).get("as");
+    [params, screen] = [{ view: "poll", id: poll[1].split("-").pop(), ...(as ? { as } : {}) }, pollScreen];
+  }
   else return problem("Nothing here", "This address does not lead to a page.");
   try {
     screen(await view(params));
   } catch (err) {
     if (signedOut(err)) return signInScreen({ signin: err.json.signin });
-    if (err.status === 404) return problem("Poll not found", "This poll does not exist, or you are not in it. Ask its owner to invite you.");
+    if (err.status === 404) return problem("Poll not found", "This poll does not exist, or you are not in it. Ask its owner to add your address.");
     problem("The page did not load", err.message, { href: location.pathname, text: "Try again" });
   }
 }

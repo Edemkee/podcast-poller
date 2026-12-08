@@ -82,13 +82,20 @@ change, not a code change.
   always opens that poll.
 - **Creating a poll** (the admin, and anyone who owns a poll): name, how often
   (once, or every 1, 2, 3 or 4 weeks), and the days, from today up to 90 days
-  ahead (for a repeating poll, within one week). Optionally: decide
-  automatically at a given day and time, and send emails.
+  ahead (for a repeating poll, within one week); the time slots, either up to 8
+  suggested start times on the hour or half hour (19:00 and 20:00 unless
+  changed; people can still give another time) or "All day" for days only; and
+  the colour of the leading result. Optionally: decide automatically at a given
+  day and time, and send emails. All of these except the days and how often
+  can be changed later under "Manage this poll".
+- **View as**: on a poll's page, the admin can switch the view to Owner or
+  Member, and an owner to Member, to see what they see. Only the view changes.
 - **Inviting** (only while email is on): on the poll's page, "Send invite"
   emails a link that works once, for 15 minutes, and only for the Google
   account with that address; accepting it puts the address on the list.
   Removing someone takes their answers too.
-- **Answering**: tick evenings (or "Can't make this week") and submit. One
+- **Answering**: tick start times (or, in an all-day poll, days; or "Can't make
+  this week") and submit. One
   answer per person per round; owners can change or remove anyone's.
 - **Deciding**: owners can press "Make final" on a leading evening, or let the
   poll decide automatically. Ties go to the earliest evening.

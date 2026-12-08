@@ -35,3 +35,7 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 29 | Email off until the admin switches it on (site-wide switch on the Admin page) | done | v0.9.0; owner request 2026-12-08 |
 | 30 | Access lists: each poll lists the email addresses allowed in (member or owner); only listed addresses can sign in | done | v0.9.0; owner request 2026-12-08; the owner adds the three addresses on the live site (not in the public repo) |
 | 31 | Stay signed in for 10 days; then the Google button checks the lists again | done | v0.9.0; owner request 2026-12-08 |
+| 32 | "Home" instead of "Recording night" in the top link and the tab titles | done | v0.10.0; owner request 2026-12-08 |
+| 33 | "View as" for admins (Admin/Owner/Member) and owners (Owner/Member): the view changes, the role does not | done | v0.10.0; owner request 2026-12-08 |
+| 34 | Results colour per poll, chosen by the owner (8 colours) | done | v0.10.0; owner request 2026-12-08 |
+| 35 | Suggested start times per poll (1-8, :00 or :30, 24-hour, default 19:00 and 20:00, "Other time" kept) or "All day" (days only) | done | v0.10.0; owner request 2026-12-08 |

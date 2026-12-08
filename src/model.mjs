@@ -93,13 +93,29 @@ export function finalizeDate(p, k) {
 }
 
 // Counts per day and time; the leaders are the most-voted slots, earliest first.
-export function tally(round, dates) {
+// ---------- start times and look ----------
+// A poll offers suggested start times (1 to 8, on the hour or half hour; people can also give
+// another time), or, with allDay, days only: then an answer is { "<date>": ["day"] }.
+export const ALL_DAY = "day";
+export const DEFAULT_TIMES = ["19:00", "20:00"];
+export const MAX_TIMES = 8;
+export const isHalfHour = (t) => typeof t === "string" && /^([01]\d|2[0-3]):(00|30)$/.test(t);
+export const pollTimes = (p) => (Array.isArray(p.times) && p.times.length ? p.times : DEFAULT_TIMES);
+export const isAllDay = (p) => p.allDay === true;
+// The colour of the leading result, chosen by the owner.
+export const COLORS = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"];
+export const pollColor = (p) => (COLORS.includes(p.color) ? p.color : "red");
+
+// Counts answers per day and start time. In an all-day poll an answer counts once per day
+// (times given before the poll became all-day count as that day); otherwise "day" is ignored.
+export function tally(round, dates, allDay = false) {
   const inRound = new Set(dates);
   const counts = new Map();
   for (const r of Object.values(round.responses || {})) {
     for (const [day, times] of Object.entries(r.slots || {})) {
       if (!inRound.has(day)) continue;
-      for (const t of times) counts.set(`${day} ${t}`, (counts.get(`${day} ${t}`) || 0) + 1);
+      const counted = allDay ? (times.length ? [ALL_DAY] : []) : times.filter((t) => t !== ALL_DAY);
+      for (const t of counted) counts.set(`${day} ${t}`, (counts.get(`${day} ${t}`) || 0) + 1);
     }
   }
   const rows = [...counts].map(([k, n]) => ({ date: k.slice(0, 10), time: k.slice(11), count: n }))
@@ -112,17 +128,17 @@ export function tally(round, dates) {
 
 // What emails and reminders talk about: the final choice, else the leading day with its
 // leading start times (the earliest leading day when several days tie).
-export function leadingDay(round, dates) {
+export function leadingDay(round, dates, allDay = false) {
   if (round.final) return { date: round.final.date, times: [round.final.time], final: true };
-  const { leaders } = tally(round, dates);
+  const { leaders } = tally(round, dates, allDay);
   if (!leaders.length) return null;
   const date = leaders[0].date;
   return { date, times: leaders.filter((l) => l.date === date).map((l) => l.time), final: false };
 }
 
 // The one slot reminders are for: the final choice, else the earliest leading slot.
-export function targetSlot(round, dates) {
-  const lead = leadingDay(round, dates);
+export function targetSlot(round, dates, allDay = false) {
+  const lead = leadingDay(round, dates, allDay);
   return lead ? { date: lead.date, time: lead.times[0] } : null;
 }
 

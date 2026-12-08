@@ -82,7 +82,7 @@ flowchart LR
 - `GET ?invite=<token>`: `{ invite: { status, pollName, by, email (masked) } }`.
 - `POST signin { credential, human, invite? }` → cookie, `{ ok, goto? }`; `403` if the address is on no list. `POST signout`.
 - `GET` → home: `{ today, emailReady, me, polls: [{ id, url, name, cadence, role, past, expiresOn, next }] }`.
-- `GET ?view=poll&id=` → `{ today, me, poll: { …, rounds: [{ k, start, end, dates, responses, final, finalizeOn, leaders }], people?, invites? }, siteKey, emailReady, pollCount }`. `people` (owners only): `[{ email, role, name, userId, signedIn, legacy? }]`. Others' account keys are never sent, only `mine` and `editable`.
+- `GET ?view=poll&id=[&as=owner|member]` → `{ today, me, poll: { …, rounds: [{ k, start, end, dates, responses, final, finalizeOn, leaders }], people?, invites? }, siteKey, emailReady, pollCount }`. `people` (owners only): `[{ email, role, name, userId, signedIn, legacy? }]`. The poll also carries `times`, `allDay`, `color`, `viewAs` and `viewOptions`; `as` shows it as a lower role. Others' account keys are never sent, only `mine` and `editable`.
 - `GET ?view=admin` (admins) → `{ me, users, polls, emailReady, emailConfigured, emailSwitch, templates }`.
 - Actions (`POST { action, … }`): `vote`, `removeAnswer` (with `human`); `createPoll`, `updatePoll`, `deletePoll`, `finalize`, `unfinalize`, `allow { emails, role }`, `disallow { email }`, `invite`, `removeMember`, `sendEmail` (owners); `setRole`, `deleteUser`, `testEmail`, `setEmail { on }` (admins). `invite` and `sendEmail` need email switched on. Emailing actions add `emailed`, `emailFailed`, `emailError`.
 - Errors: `400` bad input, `401` no session or Google, `403` not allowed or failed human check, `404` not found (also for polls you are not in), `409` clash, `410` invite used or expired, `415` not JSON, `503` a service did not answer.
@@ -98,6 +98,7 @@ One document, `polls.json`:
   "polls":   { "<id>": { "id": "k3x9qa", "slug": "recording-night", "ownerSlug": "edem", "name": "Recording night",
                          "createdBy": "<key>", "createdAt": "…", "cadence": 1, "dates": ["2026-11-09", …], "anchor": "2026-11-09",
                          "members": { "<key>": "owner" | "member" }, "access": { "<email>": "owner" | "member" }, "notify": true,
+                         "times": ["19:00", "20:00"], "allDay": false, "color": "red",
                          "finalizeAt": { "date", "time" } | null, "finalizeWeekly": { "weekday", "time" } | null,
                          "rounds": { "0": { "openedAt", "lastAnswerAt", "responses": { "<id>": { "id", "name", "owner", "slots", "away?", "updatedAt" } },
                                             "final": { "date", "time", "by", "at" } | null, "sent": { … } } } } },
@@ -123,3 +124,4 @@ Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first roun
 - v0.7.0: Google sign-in (`src/google.mjs`) and sessions (`src/session.mjs`); nothing without a session; answers owned by account keys; `away` answers.
 - v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.
 - v0.9.0: access lists per poll gate sign-in and every request; `settings.email` switch; 10-day sessions.
+- v0.10.0: per-poll `times`, `allDay` and `color`; `public/js/look.mjs`; "View as" (`as`).

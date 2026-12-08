@@ -10,6 +10,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { accountKey, clearedCookie, readSession, sessionCookie } from "./session.mjs";
 import {
+  ALL_DAY, COLORS, DEFAULT_TIMES, MAX_TIMES, isAllDay, isHalfHour, pollColor, pollTimes,
   EMAIL, INVITE_MINUTES, MAX_ACCESS, MAX_USERS, Refusal, allowedAnywhere, dropMember, normEmail, syncAccess, userByEmail, canManage, canSee, checkDates, currentRound, ensureRound, expiresOn,
   finalizeDate, finalizeTime, isPast, leadingDay, load, newPollId, ownsAny, pollUrl, purge, roleIn,
   roundDates, roundEnd, roundStart, slugify, tally, visibleRounds,
@@ -46,7 +47,7 @@ async function checkGoogle(body, opts) {
   return google;
 }
 
-function cleanSlots(slots, dates) {
+function cleanSlots(slots, dates, allDay = false) {
   if (!slots || typeof slots !== "object" || Array.isArray(slots)) {
     throw new Refusal(400, "The answer is missing its day choices.");
   }
@@ -54,6 +55,12 @@ function cleanSlots(slots, dates) {
   const out = {};
   for (const [day, times] of Object.entries(slots)) {
     if (!allowed.has(day)) throw new Refusal(400, "One of the days is not in this poll.");
+    if (allDay) {
+      // Days only: a day is either picked or not.
+      if (!Array.isArray(times) || times.some((t) => t !== ALL_DAY)) throw new Refusal(400, "This poll asks for days only, not start times.");
+      if (times.length) out[day] = [ALL_DAY];
+      continue;
+    }
     if (!Array.isArray(times) || times.some((t) => !isTime(t))) throw new Refusal(400, "Start times must look like 19:00.");
     const unique = [...new Set(times)].sort();
     if (unique.length > 6) throw new Refusal(400, "Too many start times for one day.");
@@ -76,6 +83,29 @@ function cleanFinalize(body, cadence, dates) {
     throw new Refusal(400, "The weekly finalization needs a weekday and a time.");
   }
   return { finalizeAt: null, finalizeWeekly: { weekday: f.weekday, time: f.time } };
+}
+
+// Suggested start times (1 to 8, on the hour or half hour) or days only, and the results colour.
+// Only what was sent is checked and returned, so an update can change one of them.
+function cleanLook(body, { creating = false } = {}) {
+  const out = {};
+  if (body.allDay !== undefined || creating) out.allDay = body.allDay === true;
+  if (body.times !== undefined || creating) {
+    const raw = body.times === undefined ? DEFAULT_TIMES : body.times;
+    if (!Array.isArray(raw) || raw.some((t) => !isHalfHour(t))) {
+      throw new Refusal(400, "Suggested start times must be on the hour or half hour, like 19:00 or 19:30.");
+    }
+    const times = [...new Set(raw)].sort();
+    if (times.length > MAX_TIMES) throw new Refusal(400, `Suggest at most ${MAX_TIMES} start times.`);
+    if (!times.length && !out.allDay) throw new Refusal(400, "Suggest at least one start time, or choose days only.");
+    if (times.length) out.times = times;
+  }
+  if (body.color !== undefined || creating) {
+    const color = body.color === undefined ? "red" : body.color;
+    if (!COLORS.includes(color)) throw new Refusal(400, "Choose one of the colours.");
+    out.color = color;
+  }
+  return out;
 }
 
 const cleanName = (name) => {
@@ -117,8 +147,15 @@ function homeView(data, me, admin, today, opts) {
   };
 }
 
-function pollView(data, p, me, admin, today, opts, nowMs) {
-  const manage = canManage(p, me.key, admin);
+// as: "member" or "owner" shows the poll as that role would see it (admins and owners
+// only, and only lower than their own); it changes nothing they may do.
+function pollView(data, p, me, realAdmin, today, opts, nowMs, as) {
+  const realManage = canManage(p, me.key, realAdmin);
+  const viewOptions = realAdmin ? ["admin", "owner", "member"] : realManage ? ["owner", "member"] : [];
+  const viewAs = viewOptions.includes(as) ? as : viewOptions[0] || null;
+  const admin = realAdmin && viewAs === "admin";
+  const manage = realManage && viewAs !== "member";
+  const allDay = isAllDay(p);
   const rounds = visibleRounds(p, today).map((k) => {
     const round = p.rounds[String(k)] || { responses: {}, final: null };
     const dates = roundDates(p, k);
@@ -129,11 +166,13 @@ function pollView(data, p, me, admin, today, opts, nowMs) {
         updatedAt: r.updatedAt, mine, editable: mine || manage };
     }
     return { k, start: roundStart(p, k), end: roundEnd(p, k), dates, responses, final: round.final || null,
-      finalizeOn: finalizeDate(p, k), leaders: tally(round, dates).leaders };
+      finalizeOn: finalizeDate(p, k), leaders: tally(round, dates, allDay).leaders };
   });
   const view = {
-    id: p.id, url: pollUrl(p), name: p.name, cadence: p.cadence, role: roleIn(p, me.key) || (admin ? "admin" : null),
+    id: p.id, url: pollUrl(p), name: p.name, cadence: p.cadence,
+    role: viewAs === "member" ? "member" : viewAs === "owner" ? "owner" : roleIn(p, me.key) || (admin ? "admin" : null),
     manage, past: isPast(p, today), expiresOn: expiresOn(p), rounds,
+    times: pollTimes(p), allDay, color: pollColor(p), viewAs, viewOptions,
     notify: !!p.notify, finalizeAt: p.finalizeAt || null, finalizeWeekly: p.finalizeWeekly || null,
   };
   if (manage) {
@@ -154,7 +193,7 @@ function pollView(data, p, me, admin, today, opts, nowMs) {
       .map((i) => ({ email: i.email, expiresAt: i.expiresAt }));
   }
   return {
-    today, me: meView(data, me, admin), poll: view, siteKey: opts.siteKey || null, emailReady: emailOn(data, opts),
+    today, me: { ...meView(data, me, admin), ...(viewAs === "member" ? { canCreate: false } : {}) }, poll: view, siteKey: opts.siteKey || null, emailReady: emailOn(data, opts),
     pollCount: visiblePolls(data, me.key, admin).length,
   };
 }
@@ -212,7 +251,7 @@ function apply(data, body, ctx) {
       needRound(p, k, today);
       const dates = roundDates(p, k);
       const away = body.away === true;
-      const slots = cleanSlots(body.slots, dates);
+      const slots = cleanSlots(body.slots, dates, isAllDay(p));
       if (away && Object.keys(slots).length) throw new Refusal(400, "Choose evenings or “Can't make it”, not both.");
       if (!away && !Object.keys(slots).length) throw new Refusal(400, "Pick at least one evening, or choose “Can't make it”.");
       const round = ensureRound(p, k, nowIso);
@@ -253,11 +292,12 @@ function apply(data, body, ctx) {
       if (![0, 1, 2, 3, 4].includes(cadence)) throw new Refusal(400, "Choose one time, or every 1, 2, 3 or 4 weeks.");
       const dates = checkDates(body.dates, cadence, today);
       const fin = cleanFinalize(body, cadence, dates);
+      const look = cleanLook(body, { creating: true });
       const id = newPollId();
       const p = data.polls[id] = {
         id, slug: slugify(name), ownerSlug: slugify(me.name), name, createdBy: me.key, createdAt: nowIso,
         cadence, dates, anchor: mondayOf(dates[0]),
-        members: { [me.key]: "owner" }, notify: body.notify === true, ...fin, rounds: {},
+        members: { [me.key]: "owner" }, notify: body.notify === true, ...fin, ...look, rounds: {},
         access: data.users[me.key] && data.users[me.key].email ? { [data.users[me.key].email]: "owner" } : {},
       };
       return { extra: { pollId: id, url: pollUrl(p) }, outbox };
@@ -270,6 +310,9 @@ function apply(data, body, ctx) {
         p.name = cleanName(body.name);
       }
       if (body.notify !== undefined) p.notify = body.notify === true;
+      const look = cleanLook(body);
+      if (look.allDay === false && !look.times && !(Array.isArray(p.times) && p.times.length)) look.times = DEFAULT_TIMES;
+      Object.assign(p, look);
       if (body.finalizeAt !== undefined || body.finalizeWeekly !== undefined) {
         Object.assign(p, cleanFinalize(body, p.cadence, p.dates));
         // A new finalization time can decide rounds that are still open.
@@ -295,7 +338,8 @@ function apply(data, body, ctx) {
       needManage(p, me, admin);
       needRound(p, body.round, today);
       const dates = roundDates(p, body.round);
-      if (!dates.includes(body.date) || !isTime(body.time)) throw new Refusal(400, "Choose one of the poll's days and a start time.");
+      const okTime = isAllDay(p) ? body.time === ALL_DAY : isTime(body.time);
+      if (!dates.includes(body.date) || !okTime) throw new Refusal(400, isAllDay(p) ? "Choose one of the poll's days." : "Choose one of the poll's days and a start time.");
       const round = ensureRound(p, body.round, nowIso);
       round.final = { date: body.date, time: body.time, by: me.key, at: nowIso };
       round.sent.finalized = nowIso; // no automatic finalization after this
@@ -584,7 +628,7 @@ export async function handle(store, method, body, opts = {}) {
             result = { status: 200, json: adminView(data, me, today, opts) };
           } else if (query.view === "poll") {
             const p = needPoll(data, query.id, me, admin);
-            result = { status: 200, json: pollView(data, p, me, admin, today, opts, nowMs) };
+            result = { status: 200, json: pollView(data, p, me, admin, today, opts, nowMs, query.as) };
           } else {
             result = { status: 200, json: homeView(data, me, admin, today, opts) };
           }

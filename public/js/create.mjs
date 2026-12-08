@@ -2,6 +2,7 @@
 // ahead), an optional automatic decision, and emails on or off.
 import { $, h, fill, fmt, addDays, mondayOf, weekdayOf, clock, note, WEEKDAYS } from "./dom.mjs";
 import { send } from "./api.mjs";
+import { timesEditor, colorPicker, DEFAULT_TIMES } from "./look.mjs";
 import { showAccount, hideHuman, problem } from "./chrome.mjs";
 
 const AHEAD = 90;
@@ -13,11 +14,12 @@ export function createScreen(data) {
   if (!me.canCreate) {
     return problem("Only poll owners can create polls", "Ask the site's admin to make you the owner of a poll first.");
   }
-  document.title = "New poll · Recording night";
+  document.title = "New poll";
   const last = addDays(today, AHEAD);
   let cadence = 1;
   const picked = new Set();
   let fin = null;
+  const look = { allDay: false, times: [...DEFAULT_TIMES], color: "red" };
   let busy = false;
   let msg = { text: "", bad: false };
 
@@ -109,6 +111,7 @@ export function createScreen(data) {
     draw();
     try {
       const r = await send({ action: "createPoll", name, cadence, dates: [...picked].sort(), notify: notifyBox.checked,
+        allDay: look.allDay, times: look.times, color: look.color,
         ...(cadence ? { finalizeWeekly: fin } : { finalizeAt: fin }) });
       location.href = r.url;
     } catch (err) {
@@ -121,6 +124,8 @@ export function createScreen(data) {
     h("label", { class: "field" }, h("span", {}, "Name"), nameInput),
     h("label", { class: "field" }, h("span", {}, "How often"), cadenceSelect),
     h("div", { class: "field" }, h("span", {}, "Days"), hint, cal),
+    timesEditor(look),
+    colorPicker(look),
     finBox,
     h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in the poll"),
     emailReady ? null : h("p", { class: "hint" }, "Email is off for this site at the moment."),

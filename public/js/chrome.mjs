@@ -29,6 +29,7 @@ export const hideHuman = () => { $("humanBox").hidden = true; };
 
 export function problem(title, message, link = { href: "/", text: "Go to your polls" }) {
   hideHuman();
+  document.title = title;
   fill($("screen"), h("section", { class: "screen-msg" },
     h("h1", {}, title), h("p", {}, message),
     link ? h("a", { class: "btn primary", href: link.href }, link.text) : null));

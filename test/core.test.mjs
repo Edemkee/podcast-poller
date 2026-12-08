@@ -8,7 +8,7 @@ import { mailgunMailer, sendEach } from "../src/mailer.mjs";
 import { accountKey, readSession, sessionCookie, COOKIE, SESSION_DAYS } from "../src/session.mjs";
 import { zonedToUtc, daysBetween, isDate, weekdayOf } from "../src/time.mjs";
 import { currentRound, roundDates, slugify } from "../src/model.mjs";
-import { TEMPLATE_NAMES } from "../src/emails.mjs";
+import { TEMPLATE_NAMES, templates } from "../src/emails.mjs";
 
 function memoryStore(initial = null) {
   let data = initial, version = 0, failNext = 0;
@@ -440,6 +440,88 @@ assert.ok(!Object.values(s.peek().polls).some((x) => x.access["ben-id@example.co
 r = await get(s, ben);
 assert.equal(r.status, 401, "their session ends");
 ok("admin: sees all users, assigns and removes roles, sends every template as a test to themselves, deletes a user completely");
+
+// ---------- start times, all-day polls, colours, viewing as another role ----------
+{
+  const store = memoryStore();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  const mk = (body) => post(store, boss, { action: "createPoll", name: "Slots", cadence: 1, dates: ["2026-12-10", "2026-12-11"], ...body });
+  for (const [body, why] of [
+    [{ times: ["19:15"] }, "not on the hour or half hour"],
+    [{ times: ["7:00"] }, "not 24-hour HH:MM"],
+    [{ times: ["24:00"] }, "no such hour"],
+    [{ times: [] }, "none, and not all day"],
+    [{ times: ["10:00", "10:30", "11:00", "11:30", "12:00", "12:30", "13:00", "13:30", "14:00"] }, "more than 8"],
+    [{ color: "beige" }, "not one of the colours"],
+  ]) {
+    r = await mk(body);
+    assert.equal(r.status, 400, why);
+  }
+  r = await mk({});
+  const plain = store.peek().polls[r.json.pollId];
+  assert.deepEqual([plain.times, plain.allDay, plain.color], [["19:00", "20:00"], false, "red"], "defaults: 19:00 and 20:00, red");
+  r = await mk({ times: ["21:30", "10:00", "21:30"], color: "green" });
+  const id = r.json.pollId;
+  assert.deepEqual(store.peek().polls[id].times, ["10:00", "21:30"], "sorted, once each");
+  await allow(store, boss, id, "mia@example.com");
+  const mia = await as(store, at(T0), "mia", "Mia");
+  r = await post(store, mia, { action: "vote", pollId: id, round: 0, human: HUMAN, slots: { "2026-12-10": ["10:00", "18:45"] } });
+  assert.equal(r.status, 200, "suggested times and another time");
+  r = await post(store, mia, { action: "updatePoll", pollId: id, color: "blue" });
+  assert.equal(r.status, 403, "members cannot change the look");
+
+  // Days only.
+  r = await post(store, boss, { action: "updatePoll", pollId: id, allDay: true, color: "purple" });
+  assert.equal(r.status, 200, r.json.error);
+  r = await get(store, mia, { view: "poll", id });
+  assert.deepEqual([r.json.poll.allDay, r.json.poll.times, r.json.poll.color], [true, ["10:00", "21:30"], "purple"], "the times are kept for later");
+  assert.deepEqual(r.json.poll.rounds[0].leaders.map((l) => [l.date, l.time]), [["2026-12-10", "day"]], "an earlier answer with times counts as that day");
+  r = await post(store, mia, { action: "vote", pollId: id, round: 0, human: HUMAN, slots: { "2026-12-11": ["20:00"] } });
+  assert.equal(r.status, 400, "days only: no start times"); assert.match(r.json.error, /days only/);
+  r = await post(store, mia, { action: "vote", pollId: id, round: 0, human: HUMAN, slots: { "2026-12-11": ["day"], "2026-12-10": ["day"] } });
+  assert.equal(r.status, 200);
+  r = await post(store, boss, { action: "finalize", pollId: id, round: 0, date: "2026-12-11", time: "20:00" });
+  assert.equal(r.status, 400, "a whole day, not a time");
+  r = await post(store, boss, { action: "finalize", pollId: id, round: 0, date: "2026-12-11", time: "day" });
+  assert.equal(r.status, 200);
+  assert.equal(templates.finalized({ pollName: "P", lead: { date: "2026-12-11", times: ["day"] }, link: "x" }).subject, "Decided: Friday 11 December (“P”)");
+  assert.equal(templates.dayBefore({ pollName: "P", slot: { date: "2026-12-11", time: "day" }, link: "x" }).subject, "Coming up: Friday 11 December (“P”)");
+  r = await post(store, boss, { action: "updatePoll", pollId: id, allDay: false });
+  r = await get(store, mia, { view: "poll", id });
+  assert.deepEqual([r.json.poll.allDay, r.json.poll.times], [false, ["10:00", "21:30"]], "back to start times: the same ones");
+  r = await post(store, boss, { action: "updatePoll", pollId: id, allDay: false, times: [] });
+  assert.equal(r.status, 400, "start times need at least one");
+
+  // Viewing as another role: only the view changes.
+  r = await get(store, boss, { view: "poll", id });
+  assert.deepEqual([r.json.poll.viewAs, r.json.poll.viewOptions, r.json.me.admin, r.json.poll.manage], ["admin", ["admin", "owner", "member"], true, true]);
+  r = await get(store, boss, { view: "poll", id, as: "member" });
+  assert.deepEqual([r.json.poll.viewAs, r.json.poll.role, r.json.me.admin, r.json.me.canCreate, r.json.poll.manage], ["member", "member", false, false, false]);
+  assert.equal(r.json.poll.people, undefined, "no list of addresses, as for a member");
+  assert.ok(Object.values(r.json.poll.rounds[0].responses).every((x) => !x.editable), "only your own answers are editable");
+  r = await get(store, boss, { view: "poll", id, as: "owner" });
+  assert.deepEqual([r.json.poll.viewAs, r.json.poll.role, r.json.me.admin, r.json.poll.manage], ["owner", "owner", false, true]);
+  assert.ok(r.json.poll.people, "owners see the list");
+  r = await get(store, mia, { view: "poll", id, as: "admin" });
+  assert.deepEqual([r.json.poll.viewAs, r.json.poll.viewOptions, r.json.me.admin, r.json.poll.manage], [null, [], false, false], "members cannot view as anyone else");
+  await post(store, boss, { action: "setRole", pollId: id, userId: key("mia"), role: "owner" });
+  r = await get(store, mia, { view: "poll", id, as: "admin" });
+  assert.deepEqual([r.json.poll.viewAs, r.json.poll.viewOptions, r.json.me.admin], ["owner", ["owner", "member"], false], "an owner cannot view as admin");
+  r = await post(store, boss, { action: "updatePoll", pollId: id, name: "Still allowed", as: "member" });
+  assert.equal(r.status, 200, "the role is unchanged while viewing as a member");
+  // An all-day poll's reminders: at 09:00 the day before, and no "starting soon".
+  const m = fakeMailer();
+  await post(store, boss, { action: "updatePoll", pollId: id, allDay: true, notify: true });
+  await post(store, boss, { action: "setEmail", on: true });
+  const tick = (iso) => runNotifications(store, { now: new Date(iso), tz: "Europe/Budapest", admins: [ADMIN_KEY], mailer: m, baseUrl: "" });
+  await tick("2026-12-10T07:45:00Z"); // 08:45 Budapest, the day before Friday 11
+  assert.equal(m.sent.filter((x) => /Coming up/.test(x.subject)).length, 0);
+  await tick("2026-12-10T08:00:00Z");
+  assert.deepEqual(m.sent.filter((x) => /Coming up/.test(x.subject)).map((x) => x.subject), ["Coming up: Friday 11 December (“Still allowed”)", "Coming up: Friday 11 December (“Still allowed”)"]);
+  for (const t of ["2026-12-10T22:30:00Z", "2026-12-10T22:45:00Z", "2026-12-11T07:45:00Z"]) await tick(t);
+  assert.equal(m.sent.filter((x) => /Starting soon/.test(x.subject)).length, 0, "no “starting soon” for a whole day");
+  ok("start times: 1–8 on the hour or half hour (default 19:00 and 20:00) or days only, kept when switching; results colour; admins and owners view as a lower role without losing it");
+}
 
 // ---------- emails on their own ----------
 {

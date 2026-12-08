@@ -35,6 +35,20 @@ Tests:
   - v0.8.0: first release (members and invites).
   - v0.9.0: access lists.
 
+## Feature: Time slots and look (major)
+- Description: each poll offers 1–8 suggested start times (on the hour or half hour, 24-hour, default 19:00 and 20:00) with "Other time" beside them, or "All day", where people pick days only. Set when creating a poll and under "Manage this poll"; switching keeps the times, and answers with times count as their day in an all-day poll. Times outside the suggestions are highlighted. The owner chooses the leading result's colour (8 colours, red by default).
+- Related minor features: the time-slot editor and colour picker (`public/js/look.mjs`); a whole day made final; all-day reminders at 09:00 the day before.
+- Config: `DEFAULT_TIMES`, `MAX_TIMES` (8), `COLORS`, `ALL_DAY` in `src/model.mjs`; colours in `public/style.css` (`--lead`).
+- Tests: core: bad times refused (not :00/:30, not 24-hour, none, more than 8), defaults, sorting, colours; all-day answers, earlier answers counting as the day, finalizing a whole day, emails without a time, switching back keeps the times; reminder at 09:00 the day before and no "starting soon". browser: creating with custom times (half-hour list, 8 at most, at least one) and a colour; the poll's chips; highlight only outside the suggestions; changing the colour; "All day" end to end.
+- Changes:
+  - v0.10.0: first release.
+
+## Feature: View as (minor)
+- Description: on a poll's page, admins can view it as Admin, Owner or Member, owners as Owner or Member. The server returns the poll as that role sees it; what they may do is unchanged. Kept in the address (`?as=`).
+- Tests: core: options per role, a member view hides owner data and editing, an owner cannot view as admin, actions still allowed. browser: Member view hides owner tools and the Admin link, survives a reload, back to Admin.
+- Changes:
+  - v0.10.0: first release.
+
 ## Feature: Answers (major)
 - Description: tick evenings, or "Can't make this week" (a card after the last day), and submit. One answer per person per round; your own only, owners any (it stays that person's). "Clear my answers for this week". Days already past cannot be picked.
 - Related minor features: "Answering as …"; the 24-hour lists for the free-choice time; Edit and Remove where allowed; "(you)".

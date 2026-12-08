@@ -37,10 +37,10 @@ export const rangeLabel = (start, end) => {
 };
 export const cadenceLabel = (c) => (!c ? "One time" : c === 1 ? "Every week" : `Every ${c} weeks`);
 
-// A start time, highlighted when it is not one of the usual ones (19:00, 20:00).
-export const timeNode = (t) => (PRESETS.includes(t)
+// A start time, highlighted when it is not one of the poll's suggested ones.
+export const timeNode = (t, usual = PRESETS) => (usual.includes(t)
   ? t
-  : h("mark", { class: "custom-time", title: "Not one of the usual start times" }, t));
+  : h("mark", { class: "custom-time", title: "Not one of the suggested start times" }, t));
 
 // Hour and minute lists instead of the browser's own time field, which shows AM/PM on some
 // devices. This one is 24-hour everywhere.

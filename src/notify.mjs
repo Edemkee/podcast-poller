@@ -9,7 +9,7 @@
 //     slot changes, the reminder for the new slot goes out too.
 // Changes are saved before any email is sent, so two runs at once cannot send twice.
 import { DAY, HOUR, MINUTE, todayIn, zonedToUtc, DEFAULT_TZ } from "./time.mjs";
-import { ensureRound, finalizeTime, leadingDay, load, pollUrl, purge, roundDates, targetSlot, visibleRounds } from "./model.mjs";
+import { ensureRound, finalizeTime, leadingDay, load, pollUrl, purge, roundDates, targetSlot, visibleRounds, ALL_DAY, isAllDay } from "./model.mjs";
 import { templates } from "./emails.mjs";
 import { sendEach } from "./mailer.mjs";
 
@@ -42,7 +42,7 @@ export async function runNotifications(store, { now = new Date(), tz = DEFAULT_T
         if (ft !== null && nowMs >= ft && !round.sent.finalized) {
           round.sent.finalized = nowIso;
           changed = true;
-          const lead = leadingDay({ ...round, final: null }, dates);
+          const lead = leadingDay({ ...round, final: null }, dates, isAllDay(p));
           if (lead && !round.final) round.final = { date: lead.date, time: lead.times[0], by: "auto", at: nowIso };
           if (lead && p.notify) {
             outbox.push({ to: everyone.map((u) => u.email), build: () => templates.finalized({ pollName: p.name, lead, link }) });
@@ -59,17 +59,20 @@ export async function runNotifications(store, { now = new Date(), tz = DEFAULT_T
             changed = true;
             const answered = new Set(Object.values(round.responses).map((r) => r.owner));
             const waiting = everyone.filter((u) => !answered.has(u.id));
-            const lead = leadingDay(round, dates);
+            const lead = leadingDay(round, dates, isAllDay(p));
             if (waiting.length) outbox.push({ to: waiting.map((u) => u.email), build: () => templates.stale({ pollName: p.name, lead, link }) });
           }
         }
 
         // 3. Reminders before the final (else leading) slot.
-        const slot = targetSlot(round, dates);
+        const slot = targetSlot(round, dates, isAllDay(p));
         if (slot) {
-          const at = zonedToUtc(slot.date, slot.time, tz);
+          // A whole day has no start time: its day-before reminder goes at 09:00 the day
+          // before, and there is no "starting soon".
+          const whole = slot.time === ALL_DAY;
+          const at = zonedToUtc(slot.date, whole ? "09:00" : slot.time, tz);
           const key = `${slot.date} ${slot.time}`;
-          if (nowMs < at && nowMs >= at - SOON) {
+          if (!whole && nowMs < at && nowMs >= at - SOON) {
             if (round.sent.soon !== key) {
               round.sent.soon = key;
               changed = true;
