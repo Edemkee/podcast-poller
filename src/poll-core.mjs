@@ -194,6 +194,8 @@ function pollView(data, p, me, realAdmin, today, opts, nowMs, as) {
     manage, past: isPast(p, today), expiresOn: expiresOn(p), rounds,
     times: pollTimes(p), allDay, color: pollColor(p), viewAs, viewOptions,
     ...(manage ? { todayPage: todayPageOf(p) } : {}),
+    // Everyone in the poll gets the link while the page is on.
+    ...(todayPageOf(p).enabled ? { today: { url: `${pollUrl(p)}/today`, text: todayPageOf(p).text } } : {}),
     notify: !!p.notify, finalizeAt: p.finalizeAt || null, finalizeWeekly: p.finalizeWeekly || null,
   };
   if (manage) {

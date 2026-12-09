@@ -477,3 +477,5 @@ body.today-page .top, body.today-page .foot { display: none; }
   .today-answer.yes { color: #4ade80; }
   .today-answer.no { color: #ff4d5a; }
 }
+.today-link { margin: 4px 0 0; font-weight: 700; }
+.today-link a { color: inherit; }

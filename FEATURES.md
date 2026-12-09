@@ -45,9 +45,9 @@ Tests:
   - v0.10.0: first release.
 
 ## Feature: Today page (minor)
-- Description: `/p/<poll>/today` shows the poll's question (a link to the poll), today's date in Hungarian or English, and a very large answer: green yes when today is a decided day of the poll, red no otherwise. Switched on, worded and given a language by owners and admins under "Manage this poll". Same access as the poll; refreshes every 5 minutes.
+- Description: `/p/<poll>/today` shows the poll's question (a link to the poll), today's date in Hungarian or English, and a very large answer: green yes when today is a decided day of the poll, red no otherwise. Switched on, worded and given a language by owners and admins under "Manage this poll". Same access as the poll; refreshes every 5 minutes. While it is on, the poll page links to it under the poll's name, for owners and members alike.
 - Config: `todayPage` in the poll; `TODAY_LANGS` in `src/poll-core.mjs`; `public/js/today.mjs`; styles `.today*`.
-- Tests: core: off by default (404), bad settings refused, text tidied, yes only on the decided day, owners see the setting, someone not on the list gets 404. browser: Hungarian "NEM" in red with the Hungarian date, English "YES" in green, the question links to the poll, signed out → sign in → back to the page.
+- Tests: core: off by default (404), bad settings refused, text tidied, yes only on the decided day, owners see the setting, members get only the link, someone not on the list gets 404. browser: Hungarian "NEM" in red with the Hungarian date, English "YES" in green, the question links to the poll and the poll (as a member) links back, signed out → sign in → back to the page.
 - Changes:
   - v0.11.0: first release.
 

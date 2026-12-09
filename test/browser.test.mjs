@@ -612,6 +612,15 @@ try {
       await shot(page, "today-no");
       await page.locator(".today h1 a").click();
       await page.waitForURL(/\/p\/picnic-\w+$/);
+      // …and back again from the poll, also as a member sees it.
+      await page.locator("#viewAsSelect").selectOption("member");
+      await page.getByText("You are seeing this poll as a member sees it.").waitFor();
+      assert.equal(await page.locator("#todayPageLink").innerText(), "Lesz-e ma társas? →");
+      await page.locator("#todayPageLink").click();
+      await page.locator("#todayAnswer").waitFor();
+      await page.goBack();
+      await page.locator("#viewAsSelect").selectOption("admin");
+      await page.locator("#adminLink").waitFor();
 
       // A poll decided for today, in English: “YES”, in green.
       const made = await post(page, { action: "createPoll", name: "Tonight", cadence: 0, dates: ["2026-11-11"] });

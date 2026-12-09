@@ -536,6 +536,10 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   assert.equal(r.json.answer, false, "another day: no");
   r = await get(store, mia, { view: "poll", id });
   assert.equal(r.json.poll.todayPage.text, "Lesz-e ma társas?", "owners see the setting");
+  assert.deepEqual(r.json.poll.today, { url: `/p/slots-${id}/today`, text: "Lesz-e ma társas?" }, "and the link");
+  r = await get(store, boss, { view: "poll", id, as: "member" });
+  assert.equal(r.json.poll.todayPage, undefined, "members do not see the setting");
+  assert.deepEqual(r.json.poll.today, { url: `/p/slots-${id}/today`, text: "Lesz-e ma társas?" }, "but they get the link");
   const outsider = await (async () => { await allow(store, boss, (await post(store, boss, { action: "createPoll", name: "Other", cadence: 1, dates: ["2026-12-10"] })).json.pollId, "zed@example.com"); return as(store, at(T0), "zed", "Zed"); })();
   r = await get(store, outsider, { view: "today", id });
   assert.equal(r.status, 404, "not on this poll's list: nothing");

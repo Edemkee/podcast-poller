@@ -5,7 +5,7 @@
 Minor: a "today" page per poll, the project's new name, and a stale message fix.
 
 ### Added
-- A poll's today page, `/p/<name>-<id>/today`: the owner's question (a link to the poll), today's date, and a very large answer, green "Igen"/"Yes" when today is the poll's decided day, red "Nem"/"No" otherwise. Set under "Manage this poll" (on or off, the question, Hungarian or English). Only people on the poll's list can open it; signed-out visitors sign in first and come back to it. It checks again every 5 minutes.
+- A poll's today page, `/p/<name>-<id>/today`: the owner's question (a link to the poll), today's date, and a very large answer, green "Igen"/"Yes" when today is the poll's decided day, red "Nem"/"No" otherwise. Set under "Manage this poll" (on or off, the question, Hungarian or English). Only people on the poll's list can open it; signed-out visitors sign in first and come back to it. It checks again every 5 minutes. While it is on, everyone in the poll finds a link to it under the poll's name.
 
 ### Changed
 - The project is named poll-everything (package name and documents), to match the repository's new name.

@@ -138,7 +138,8 @@ export function pollScreen(data) {
     document.title = P().name;
     $("screen").dataset.accent = P().color;
     fill(els.title, h("p", { class: "kicker" }, [cadenceLabel(P().cadence), P().role === "owner" ? "You own this poll" : P().role === "admin" ? "Admin" : null].filter(Boolean).join(" · ")),
-      h("h2", { class: "poll-name" }, P().name));
+      h("h2", { class: "poll-name" }, P().name),
+      P().today ? h("p", { class: "today-link" }, h("a", { href: P().today.url, id: "todayPageLink" }, `${P().today.text} →`)) : null);
   }
 
   function renderViewAs() {
