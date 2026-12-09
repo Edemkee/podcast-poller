@@ -6,6 +6,10 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-09 (after v0.11.0)
+
+- **The live site is https://poll-everything.netlify.app/,** the same Netlify project renamed (same settings and data). The old podcast-poller.netlify.app address no longer works. The site's address must be listed in Google's client ("Authorized JavaScript origins") and in the Turnstile widget's hostnames, or signing in fails (Google: `origin_mismatch`; Turnstile: "the human check keeps failing"). Reason: the owner renamed the project and repository.
+
 ## 2026-12-09 (v0.11.0)
 
 - **Each poll can have a today page** (`todayPage: { enabled, text, lang: "hu" | "en" }`, GET `?view=today&id=`, page `/p/<poll>/today`, `public/js/today.mjs`). It answers yes only when today is the decided (`final`) day of a visible round, never from a mere lead. Same access as the poll (session, list, 404 otherwise, also when switched off). No site header or footer on it. Set by owners and admins under "Manage this poll"; while on, everyone in the poll gets a link under the poll's name (`poll.today`). Reason: owner request, one question answered at a glance, like their sample.
@@ -74,7 +78,7 @@ Newest decisions first. Each entry: date, decision, reason.
 
 ## 2026-11-12
 
-- **The live site is https://podcast-poller.netlify.app/.** Use it to check a change after the owner merges and Netlify deploys; the footer shows which version is live. Reason: the address was not written down and a session had to ask for it.
+- (Since 2026-12-09: https://poll-everything.netlify.app/, see above.) **The live site is https://podcast-poller.netlify.app/.** Use it to check a change after the owner merges and Netlify deploys; the footer shows which version is live. Reason: the address was not written down and a session had to ask for it.
 - **Project size: small, not a game.** Required documents are README.md, .gitignore, VERSION, PLAN.md, CLAUDE.md and CHANGELOG.md. FEATURES.md, ARCHITECTURE.md and CI were optional; all three were added on 2026-11-23. Reason: the owner said so when adopting the dev workflow.
 - **Project documents have uppercase names** in the repository root: README.md, CLAUDE.md, PLAN.md, CHANGELOG.md, and FEATURES.md or ARCHITECTURE.md if they are ever added. Reason: dev workflow.
 - **Versions are `MAJOR.MINOR.PATCH`, raised once per pull request.** A feature or meaningful change raises MINOR and resets PATCH (0.9.2 to 0.10.0, 0.99.0 to 0.100.0). A fix, tweak or docs-only change raises PATCH. MAJOR changes only when the owner explicitly asks. Reason: dev workflow; it replaces the minor-only `0.N` rule of 2026-11-10, whose tags `v0.1` and `v0.2` stay as they are.

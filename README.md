@@ -5,7 +5,7 @@ sign in with Google; each poll has a list of the email addresses allowed in, and
 the site can email invites and reminders.
 Static pages, two small server functions, one JSON file of data.
 
-Live at https://podcast-poller.netlify.app/
+Live at https://poll-everything.netlify.app/
 
 ## Put it online (free Netlify account)
 
