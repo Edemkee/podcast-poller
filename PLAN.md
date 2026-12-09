@@ -42,3 +42,4 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 36 | Poll addresses without the creator's name (`/p/<name>-<id>`) | done | v0.10.1; owner request 2026-12-09 |
 | 37 | Rename the repository to poll-everything | in progress | v0.10.1 renames it in the files; the owner renames it on GitHub (Settings > Repository name) |
 | 38 | A "today" page per poll: question, date, green yes / red no (Hungarian or English), owner-configured | done | v0.11.0; owner request 2026-12-09 |
+| 39 | Fix: the current day's card stretched by the today page's styles | done | v0.11.1; owner report 2026-12-09 |

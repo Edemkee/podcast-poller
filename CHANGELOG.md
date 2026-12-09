@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.11.1 - 2026-12-09
+
+Patch: today's card in the poll, and the new address in the docs.
+
+### Fixed
+- In a poll, the card for the current day was stretched to the full screen height with its contents centred: the today page's styles (class `today`) also applied to it. The today page now uses `today-view`, and the walkthrough checks the current day's card is as tall as the others.
+
+### Changed
+- The docs give the live site as https://poll-everything.netlify.app/.
+
 ## v0.11.0 - 2026-12-09
 
 Minor: a "today" page per poll, the project's new name, and a stale message fix.

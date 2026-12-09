@@ -244,6 +244,8 @@ try {
         assert.ok(await day(i).getByRole("button", { name: "19:00" }).isDisabled());
       }
       assert.match(await day(2).innerText(), /Today/);
+      const heights = await page.locator(".day").evaluateAll((els) => els.slice(0, 7).map((e) => e.getBoundingClientRect().height));
+      assert.ok(heights[2] <= Math.max(heights[1], heights[3]) + 2, `today's card is as tall as the others: ${heights.map(Math.round)}`);
       assert.match(await page.locator(".people").innerText(), /Ana/, "Ana's old answer is still there");
       assert.match(await page.locator(".members").innerText(), /Ana answered before v0\.8\.0, not signed in since/, "Ana is a member, named from her answer");
       assert.match(await page.locator("#manage").innerText(), /Email is off for this site/);
@@ -604,13 +606,13 @@ try {
       await page.goto(url + todayUrl);
       await page.locator("#todayAnswer").waitFor();
       assert.equal(await page.title(), "Lesz-e ma társas?");
-      assert.equal(await page.locator(".today h1").innerText(), "LESZ-E MA TÁRSAS?");
+      assert.equal(await page.locator(".today-view h1").innerText(), "LESZ-E MA TÁRSAS?");
       assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.");
       assert.equal(await page.locator("#todayAnswer").innerText(), "NEM");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(215, 25, 32)", "red");
       assert.equal(await page.locator(".top").isVisible(), false, "nothing but the question, the date and the answer");
       await shot(page, "today-no");
-      await page.locator(".today h1 a").click();
+      await page.locator(".today-view h1 a").click();
       await page.waitForURL(/\/p\/picnic-\w+$/);
       // …and back again from the poll, also as a member sees it.
       await page.locator("#viewAsSelect").selectOption("member");

@@ -13,7 +13,7 @@ export function todayScreen(data, pollId) {
     document.title = v.text;
     document.documentElement.lang = v.lang;
     const date = new Date(`${v.today}T12:00:00Z`).toLocaleDateString(w.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
-    fill($("screen"), h("div", { class: "today" },
+    fill($("screen"), h("div", { class: "today-view" },
       h("h1", {}, h("a", { href: v.pollUrl, title: v.name }, v.text)),
       h("p", { class: "today-date" }, h("time", { datetime: v.today }, date)),
       h("p", { class: `today-answer ${v.answer ? "yes" : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no)));
