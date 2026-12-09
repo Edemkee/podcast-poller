@@ -394,7 +394,7 @@ try {
         assert.equal(mailsTo("bea@example.com").at(-1).subject, "Snacks");
         await page.locator("#notify").check();
         await page.getByRole("button", { name: "Save settings" }).click();
-        await page.getByText("Saved.").waitFor();
+        await page.getByText("Saved.", { exact: true }).waitFor();
         const before = mails.length;
         await tick(url, "2026-11-13T18:35:00Z"); // 19:35 in Budapest, 25 minutes before
         const soon = mails.slice(before).filter((m) => /Starting soon, at 20:00/.test(m.subject));
@@ -544,7 +544,8 @@ try {
       await leadColor("rgb(31, 138, 76)"); // green
       await page.getByRole("radio", { name: "Purple" }).click();
       await page.getByRole("button", { name: "Save settings" }).click();
-      await page.getByText("Saved.").waitFor();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      assert.equal(await page.locator("#manage > .note[role=status]").innerText(), "Saved.");
       await leadColor("rgb(124, 58, 237)"); // purple, after the owner changes it
       assert.equal(await page.locator("#screen").getAttribute("data-accent"), "purple");
       await shot(page, "look-2-poll");
@@ -573,7 +574,8 @@ try {
       await page.getByRole("radio", { name: "All day" }).click();
       assert.equal(await page.locator(".time-tags").count(), 0);
       await page.getByRole("button", { name: "Save settings" }).click();
-      await page.getByText("Saved.").waitFor();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "I can make Friday" }).waitFor();
       assert.deepEqual(await page.locator(".day").nth(0).locator(".chip").allInnerTexts(), ["I can make it"], "days only: no times, no “Other time”");
       assert.equal(await page.locator(".day").nth(0).getByRole("button", { name: "I can make Friday" }).getAttribute("aria-pressed"), "true", "the earlier answer counts as the day");
       await page.locator("#submit").click(); // Change my answer
