@@ -1,4 +1,4 @@
-# podcast-poller: operative decisions
+# poll-everything: operative decisions
 
 A weekly poll for picking the podcast recording evening. Hosted on a free Netlify
 account, which deploys the `main` branch automatically. This project follows the
@@ -8,6 +8,7 @@ Newest decisions first. Each entry: date, decision, reason.
 
 ## 2026-12-09 (v0.10.1)
 
+- **The project is called poll-everything** (repository `Edemkee/poll-everything`, package name, document titles), since it is no longer one podcast poll. The owner renames the repository on GitHub (Claude sessions cannot change repository settings); GitHub redirects the old name, and Netlify follows the rename. Reason: owner request.
 - **Poll addresses are `/p/<name-slug>-<6-char id>`,** without the creator's name. Older `/p/<creator>/<name>-<id>` links still open the poll, and the page replaces the address with the current one (also after a rename). `ownerSlug` is dropped from the data on load. Reason: owner request (no creator name in the path).
 
 ## 2026-12-08 (v0.10.0)
