@@ -479,3 +479,6 @@ body.today-page .top, body.today-page .foot { display: none; }
 }
 .today-link { margin: 4px 0 0; font-weight: 700; }
 .today-link a { color: inherit; }
+.today-answer .star { font-size: 0.5em; vertical-align: top; margin-left: 0.04em; }
+.today-note { margin: clamp(20px, 4vh, 40px) 0 0; color: var(--muted); font-size: clamp(1rem, 2vw, 1.25rem); }
+.today-note a { color: inherit; }

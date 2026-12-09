@@ -6,13 +6,18 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-09 (v0.12.0)
+
+- **The today page also answers from a clear leading day** (`todayView` in `src/poll-core.mjs`). Yes when today is a round's decided day, or when the round is undecided and every leading slot (`tally` leaders) is today. Several leading times that day give `timeOpen`: "Yes*" plus a note linking to the poll, to prompt a conversation about the time. A lead shared with another day is no. Replaces "never from a mere lead" (v0.11.0). Reason: owner request.
+- **Class names of the today page start with `today-`** (`today-view`, `today-date`, `today-answer`, `today-note`), because `.today` already marks the current day's card in the poll grid. Reason: v0.11.0's `.today` stretched that card.
+
 ## 2026-12-09 (after v0.11.0)
 
 - **The live site is https://poll-everything.netlify.app/,** the same Netlify project renamed (same settings and data). The old podcast-poller.netlify.app address no longer works. The site's address must be listed in Google's client ("Authorized JavaScript origins") and in the Turnstile widget's hostnames, or signing in fails (Google: `origin_mismatch`; Turnstile: "the human check keeps failing"). Reason: the owner renamed the project and repository.
 
 ## 2026-12-09 (v0.11.0)
 
-- **Each poll can have a today page** (`todayPage: { enabled, text, lang: "hu" | "en" }`, GET `?view=today&id=`, page `/p/<poll>/today`, `public/js/today.mjs`). It answers yes only when today is the decided (`final`) day of a visible round, never from a mere lead. Same access as the poll (session, list, 404 otherwise, also when switched off). No site header or footer on it. Set by owners and admins under "Manage this poll"; while on, everyone in the poll gets a link under the poll's name (`poll.today`). Reason: owner request, one question answered at a glance, like their sample.
+- **Each poll can have a today page** (`todayPage: { enabled, text, lang: "hu" | "en" }`, GET `?view=today&id=`, page `/p/<poll>/today`, `public/js/today.mjs`). It answers yes only when today is the decided (`final`) day of a visible round, never from a mere lead (since v0.12.0 also from a clear leading day; see above). Same access as the poll (session, list, 404 otherwise, also when switched off). No site header or footer on it. Set by owners and admins under "Manage this poll"; while on, everyone in the poll gets a link under the poll's name (`poll.today`). Reason: owner request, one question answered at a glance, like their sample.
 - (v0.10.2 was never released on its own: its changes went out in v0.11.0.)
 
 - **The project is called poll-everything** (repository `Edemkee/poll-everything`, package name, document titles), since it is no longer one podcast poll. The owner renames the repository on GitHub (Claude sessions cannot change repository settings); GitHub redirects the old name, and Netlify follows the rename. Reason: owner request.

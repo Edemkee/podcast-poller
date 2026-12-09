@@ -633,7 +633,24 @@ try {
       assert.equal(await page.locator(".today-date").innerText(), "11 November 2026");
       assert.equal(await page.locator("#todayAnswer").innerText(), "YES");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "green");
+      assert.equal(await page.locator("#todayNote").count(), 0, "decided: the time is set, no note");
       await shot(page, "today-yes");
+
+      // Undecided, but both leading times are today: “YES*”, and a note to check the poll.
+      const maybe = await post(page, { action: "createPoll", name: "Maybe", cadence: 0, dates: ["2026-11-11"] });
+      await post(page, { action: "updatePoll", pollId: maybe.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
+      await page.goto(url + maybe.json.url);
+      await page.locator(".day").nth(0).getByRole("button", { name: "19:00" }).click();
+      await page.locator(".day").nth(0).getByRole("button", { name: "20:00" }).click();
+      await page.locator("#submit").click();
+      await page.getByText("Submitted as Edem. Your answer is saved.").waitFor();
+      await page.goto(`${url}${maybe.json.url}/today`);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.locator("#todayAnswer").innerText(), "YES*");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "still green");
+      assert.equal(await page.locator("#todayNote").innerText(), "* The time isn't settled yet. Check the poll for details.");
+      assert.equal(await page.locator("#todayNote a").getAttribute("href"), maybe.json.url);
+      await shot(page, "today-maybe");
 
       // Signed out: the sign-in screen first, then back to the today page.
       const fresh = await newContext({ viewport: { width: 1280, height: 900 } });
@@ -643,7 +660,7 @@ try {
       await other.locator("#todayAnswer").waitFor();
       assert.match(other.url(), /\/today$/);
       await fresh.close();
-      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM or a green YES; sign-in first when signed out");
+      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM, a green YES, or YES* with a note when the leading day's time is open; sign-in first when signed out");
     } catch (err) {
       await page.screenshot({ path: join(tmpdir(), "poll-browser-look.png"), fullPage: true }).catch(() => {});
       console.error("[look] failed; screenshot:", join(tmpdir(), "poll-browser-look.png"));

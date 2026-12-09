@@ -1,14 +1,15 @@
 # Changelog
 
-## v0.11.1 - 2026-12-09
+## v0.12.0 - 2026-12-09
 
-Patch: today's card in the poll, and the new address in the docs.
+Minor: the today page also answers from a clear leading day; today's card fixed; the new address in the docs.
+
+### Changed
+- The today page says yes (green) not only on the decided day but also when the poll is undecided and today is the clear leading day: every leading slot is today. If those are several times, it shows "Yes*"/"Igen*" and a note linking to the poll: the time isn't settled yet. A lead shared with another day is still no.
+- The docs give the live site as https://poll-everything.netlify.app/.
 
 ### Fixed
 - In a poll, the card for the current day was stretched to the full screen height with its contents centred: the today page's styles (class `today`) also applied to it. The today page now uses `today-view`, and the walkthrough checks the current day's card is as tall as the others.
-
-### Changed
-- The docs give the live site as https://poll-everything.netlify.app/.
 
 ## v0.11.0 - 2026-12-09
 

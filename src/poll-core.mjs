@@ -120,12 +120,29 @@ function cleanTodayPage(raw) {
   return { enabled: raw.enabled === true, text, lang: raw.lang };
 }
 
-// Yes when a round of the poll has today as its decided day.
+// Yes when today is a round's decided day, or (undecided) when every leading slot is today:
+// a clear leading day. If those are several times, the time is not settled: timeOpen, and the
+// page shows "Yes*" with a note to check the poll.
 function todayView(p, today) {
   const page = todayPageOf(p);
   if (!page.enabled) throw new Refusal(404, "This poll has no today page.");
-  const decided = visibleRounds(p, today).map((k) => (p.rounds[String(k)] || {}).final).find((f) => f && f.date === today);
-  return { today, text: page.text, lang: page.lang, answer: !!decided, pollUrl: pollUrl(p), name: p.name };
+  let answer = false;
+  let timeOpen = false;
+  for (const k of visibleRounds(p, today)) {
+    const round = p.rounds[String(k)] || { responses: {}, final: null };
+    const dates = roundDates(p, k);
+    if (!dates.includes(today)) continue;
+    if (round.final) {
+      if (round.final.date === today) answer = true;
+      continue;
+    }
+    const { leaders } = tally(round, dates, isAllDay(p));
+    if (leaders.length && leaders.every((l) => l.date === today)) {
+      answer = true;
+      timeOpen = leaders.length > 1;
+    }
+  }
+  return { today, text: page.text, lang: page.lang, answer, timeOpen: answer && timeOpen, pollUrl: pollUrl(p), name: p.name };
 }
 
 const cleanName = (name) => {

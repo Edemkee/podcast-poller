@@ -3,7 +3,10 @@
 import { $, h, fill } from "./dom.mjs";
 import { view } from "./api.mjs";
 
-const WORDS = { hu: { yes: "Igen", no: "Nem", locale: "hu-HU" }, en: { yes: "Yes", no: "No", locale: "en-GB" } };
+const WORDS = {
+  hu: { yes: "Igen", no: "Nem", locale: "hu-HU", open: "Az időpont még nem biztos. Nézd meg a szavazást a részletekért." },
+  en: { yes: "Yes", no: "No", locale: "en-GB", open: "The time isn't settled yet. Check the poll for details." },
+};
 
 export function todayScreen(data, pollId) {
   document.body.classList.add("today-page");
@@ -16,7 +19,8 @@ export function todayScreen(data, pollId) {
     fill($("screen"), h("div", { class: "today-view" },
       h("h1", {}, h("a", { href: v.pollUrl, title: v.name }, v.text)),
       h("p", { class: "today-date" }, h("time", { datetime: v.today }, date)),
-      h("p", { class: `today-answer ${v.answer ? "yes" : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no)));
+      h("p", { class: `today-answer ${v.answer ? "yes" : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no, v.timeOpen ? h("span", { class: "star" }, "*") : null),
+      v.timeOpen ? h("p", { class: "today-note", id: "todayNote" }, "* ", h("a", { href: v.pollUrl }, w.open)) : null));
   }
   render();
   // Stays right when left open: checks again every 5 minutes (and so after midnight).
