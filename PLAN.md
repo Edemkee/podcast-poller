@@ -39,3 +39,4 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 33 | "View as" for admins (Admin/Owner/Member) and owners (Owner/Member): the view changes, the role does not | done | v0.10.0; owner request 2026-12-08 |
 | 34 | Results colour per poll, chosen by the owner (8 colours) | done | v0.10.0; owner request 2026-12-08 |
 | 35 | Suggested start times per poll (1-8, :00 or :30, 24-hour, default 19:00 and 20:00, "Other time" kept) or "All day" (days only) | done | v0.10.0; owner request 2026-12-08 |
+| 36 | Poll addresses without the creator's name (`/p/<name>-<id>`) | done | v0.10.1; owner request 2026-12-09 |

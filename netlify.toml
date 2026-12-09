@@ -5,7 +5,7 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
-# Every page address (/p/<owner>/<poll>, /invite/<token>, /new, /admin) is the same page;
+# Every page address (/p/<poll>, /invite/<token>, /new, /admin) is the same page;
 # js/main.mjs reads the address. Real files (styles, scripts) and /api/poll are not affected.
 [[redirects]]
   from = "/p/*"

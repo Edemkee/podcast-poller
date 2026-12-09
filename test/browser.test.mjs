@@ -221,7 +221,7 @@ try {
       assert.equal(await page.title(), "Your polls");
       assert.equal(await page.locator("a.brand").innerText(), "Home", "the home link says Home");
       const card = page.locator(".poll-card", { hasText: "Recording night" });
-      assert.match(await card.innerText(), /\/p\/edem\/recording-night-\w+/, "the migrated poll, under its creator's name");
+      assert.match(await card.innerText(), /\/p\/recording-night-\w+/, "the migrated poll's address: its name and id");
       assert.match(await card.innerText(), /Every week · Owner/);
       ok(`${tag} the admin signs in with Google alone and finds the old poll, carried over as their weekly poll`);
 
@@ -229,7 +229,7 @@ try {
       // ---- the poll page
       await card.click();
       await page.locator("#answer").waitFor();
-      assert.match(page.url(), /\/p\/edem\/recording-night-\w+$/);
+      assert.match(page.url(), /\/p\/recording-night-\w+$/);
       assert.equal(await page.title(), "Recording night", "the tab shows the poll's name only");
       assert.ok(await page.locator("#back").isVisible(), "a way back to the list");
       assert.equal(await page.locator(".day:not(.away-card)").count(), 7);
@@ -293,7 +293,7 @@ try {
         await page.locator("#newFinOn").check();
         await shot(page, `${size.label}-4-create`);
         await page.getByRole("button", { name: "Create poll" }).click();
-        await page.waitForURL(/\/p\/edem\/board-games-\w+$/);
+        await page.waitForURL(/\/p\/board-games-\w+$/);
         await page.locator("#answer").waitFor();
         const boardUrl = page.url();
         assert.equal(await page.locator(".day:not(.away-card)").count(), 2);
@@ -516,7 +516,13 @@ try {
       await page.getByRole("radio", { name: "Green" }).click();
       await shot(page, "look-1-create");
       await page.getByRole("button", { name: "Create poll" }).click();
-      await page.waitForURL(/\/p\/edem\/picnic-\w+$/);
+      await page.waitForURL(/\/p\/picnic-\w+$/);
+      // A link in the older form (with the creator's name) still opens it, then shows the new address.
+      const picnicUrl = page.url();
+      await page.goto(picnicUrl.replace("/p/", "/p/edem/") + "?as=member");
+      await page.waitForURL(picnicUrl + "?as=member");
+      await page.locator("#answer").waitFor();
+      await page.goto(picnicUrl);
       await page.locator("#answer").waitFor();
       assert.equal(await page.title(), "Picnic");
       const chips = await page.locator(".day").nth(0).locator(".chip").allInnerTexts();
