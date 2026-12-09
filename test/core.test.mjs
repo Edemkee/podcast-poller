@@ -532,6 +532,7 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   const on = (iso) => get(store, { ...mia, now: new Date(iso) }, { view: "today", id });
   r = await on("2026-12-11T10:00:00Z"); // the decided day, Friday 11
   assert.deepEqual([r.json.text, r.json.lang, r.json.today, r.json.answer, r.json.pollUrl], ["Lesz-e ma társas?", "hu", "2026-12-11", true, `/p/slots-${id}`]);
+  assert.deepEqual(r.json.times, [], "a whole day has no start time");
   r = await on("2026-12-10T10:00:00Z");
   assert.equal(r.json.answer, false, "another day: no");
   r = await get(store, mia, { view: "poll", id });
@@ -543,7 +544,33 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   const outsider = await (async () => { await allow(store, boss, (await post(store, boss, { action: "createPoll", name: "Other", cadence: 1, dates: ["2026-12-10"] })).json.pollId, "zed@example.com"); return as(store, at(T0), "zed", "Zed"); })();
   r = await get(store, outsider, { view: "today", id });
   assert.equal(r.status, 404, "not on this poll's list: nothing");
-  ok("the today page: set by the owner (question, Hungarian or English), yes only on the decided day, for the poll's people only");
+  // Undecided: yes when every leading slot is today (a clear leading day), with timeOpen when
+  // those are several times; no when the lead is shared with another day.
+  r = await post(store, boss, { action: "createPoll", name: "Lead", cadence: 1, dates: ["2026-12-10", "2026-12-11"],
+    todayPage: { enabled: true, text: "Is it today?", lang: "en" } });
+  const lead = r.json.pollId;
+  await post(store, boss, { action: "updatePoll", pollId: lead, todayPage: { enabled: true, text: "Is it today?", lang: "en" } });
+  await allow(store, boss, lead, "mia@example.com zed@example.com");
+  const onLead = (who, iso) => get(store, { ...who, now: new Date(iso) }, { view: "today", id: lead });
+  const vote = (who, slots) => post(store, who, { action: "vote", pollId: lead, round: 0, human: HUMAN, slots });
+  const wed = "2026-12-10T10:00:00Z";
+  r = await onLead(mia, wed);
+  assert.deepEqual([r.json.answer, r.json.timeOpen], [false, false], "no answers: no");
+  await vote(boss, { "2026-12-10": ["19:00"] });
+  r = await onLead(mia, wed);
+  assert.deepEqual([r.json.answer, r.json.timeOpen, r.json.times], [true, false, ["19:00"]], "one leading slot, today: yes, at 19:00");
+  r = await onLead(mia, "2026-12-11T10:00:00Z");
+  assert.equal(r.json.answer, false, "the leading day is another day: no");
+  await vote(mia, { "2026-12-10": ["20:00"] });
+  r = await onLead(mia, wed);
+  assert.deepEqual([r.json.answer, r.json.timeOpen, r.json.times], [true, true, ["19:00", "20:00"]], "two leading times, both today: yes, time open");
+  await vote(outsider, { "2026-12-11": ["19:00"] });
+  r = await onLead(mia, wed);
+  assert.deepEqual([r.json.answer, r.json.timeOpen, r.json.times], [false, false, []], "the lead is shared with another day: no, no time");
+  await post(store, boss, { action: "finalize", pollId: lead, round: 0, date: "2026-12-10", time: "20:00" });
+  r = await onLead(mia, wed);
+  assert.deepEqual([r.json.answer, r.json.timeOpen, r.json.times], [true, false, ["20:00"]], "decided for today: yes, at 20:00");
+  ok("the today page: set by the owner (question, Hungarian or English); yes on the decided day or a clear leading day (time open if several leading times), for the poll's people only");
   ok("start times: 1–8 on the hour or half hour (default 19:00 and 20:00) or days only, kept when switching; results colour; admins and owners view as a lower role without losing it");
 }
 

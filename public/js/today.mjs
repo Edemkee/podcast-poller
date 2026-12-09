@@ -3,7 +3,10 @@
 import { $, h, fill } from "./dom.mjs";
 import { view } from "./api.mjs";
 
-const WORDS = { hu: { yes: "Igen", no: "Nem", locale: "hu-HU" }, en: { yes: "Yes", no: "No", locale: "en-GB" } };
+const WORDS = {
+  hu: { yes: "Igen", no: "Nem", or: " vagy ", locale: "hu-HU", open: "Az időpont még nem biztos. Nézd meg a szavazást a részletekért." },
+  en: { yes: "Yes", no: "No", or: " or ", locale: "en-GB", open: "The time isn't settled yet. Check the poll for details." },
+};
 
 export function todayScreen(data, pollId) {
   document.body.classList.add("today-page");
@@ -13,10 +16,14 @@ export function todayScreen(data, pollId) {
     document.title = v.text;
     document.documentElement.lang = v.lang;
     const date = new Date(`${v.today}T12:00:00Z`).toLocaleDateString(w.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
-    fill($("screen"), h("div", { class: "today" },
+    fill($("screen"), h("div", { class: "today-view" },
       h("h1", {}, h("a", { href: v.pollUrl, title: v.name }, v.text)),
-      h("p", { class: "today-date" }, h("time", { datetime: v.today }, date)),
-      h("p", { class: `today-answer ${v.answer ? "yes" : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no)));
+      // The date, then the start time (or the times still tied).
+      h("p", { class: "today-date", id: "todayDate" }, h("time", { datetime: v.today }, date),
+        (v.times || []).length ? `, ${v.times.join(w.or)}` : null),
+      // Green yes, yellow yes* (the time is open), red no.
+      h("p", { class: `today-answer ${v.answer ? (v.timeOpen ? "maybe" : "yes") : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no, v.timeOpen ? h("span", { class: "star" }, "*") : null),
+      v.timeOpen ? h("p", { class: "today-note", id: "todayNote" }, "* ", h("a", { href: v.pollUrl }, w.open)) : null));
   }
   render();
   // Stays right when left open: checks again every 5 minutes (and so after midnight).

@@ -244,6 +244,8 @@ try {
         assert.ok(await day(i).getByRole("button", { name: "19:00" }).isDisabled());
       }
       assert.match(await day(2).innerText(), /Today/);
+      const heights = await page.locator(".day").evaluateAll((els) => els.slice(0, 7).map((e) => e.getBoundingClientRect().height));
+      assert.ok(heights[2] <= Math.max(heights[1], heights[3]) + 2, `today's card is as tall as the others: ${heights.map(Math.round)}`);
       assert.match(await page.locator(".people").innerText(), /Ana/, "Ana's old answer is still there");
       assert.match(await page.locator(".members").innerText(), /Ana answered before v0\.8\.0, not signed in since/, "Ana is a member, named from her answer");
       assert.match(await page.locator("#manage").innerText(), /Email is off for this site/);
@@ -604,13 +606,13 @@ try {
       await page.goto(url + todayUrl);
       await page.locator("#todayAnswer").waitFor();
       assert.equal(await page.title(), "Lesz-e ma társas?");
-      assert.equal(await page.locator(".today h1").innerText(), "LESZ-E MA TÁRSAS?");
-      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.");
+      assert.equal(await page.locator(".today-view h1").innerText(), "LESZ-E MA TÁRSAS?");
+      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.", "no: no time");
       assert.equal(await page.locator("#todayAnswer").innerText(), "NEM");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(215, 25, 32)", "red");
       assert.equal(await page.locator(".top").isVisible(), false, "nothing but the question, the date and the answer");
       await shot(page, "today-no");
-      await page.locator(".today h1 a").click();
+      await page.locator(".today-view h1 a").click();
       await page.waitForURL(/\/p\/picnic-\w+$/);
       // …and back again from the poll, also as a member sees it.
       await page.locator("#viewAsSelect").selectOption("member");
@@ -628,10 +630,28 @@ try {
       await post(page, { action: "updatePoll", pollId: made.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
       await page.goto(`${url}${made.json.url}/today`);
       await page.locator("#todayAnswer").waitFor();
-      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026");
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026, 20:00", "the start time next to the date");
       assert.equal(await page.locator("#todayAnswer").innerText(), "YES");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "green");
+      assert.equal(await page.locator("#todayNote").count(), 0, "decided: the time is set, no note");
       await shot(page, "today-yes");
+
+      // Undecided, but both leading times are today: “YES*”, and a note to check the poll.
+      const maybe = await post(page, { action: "createPoll", name: "Maybe", cadence: 0, dates: ["2026-11-11"] });
+      await post(page, { action: "updatePoll", pollId: maybe.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
+      await page.goto(url + maybe.json.url);
+      await page.locator(".day").nth(0).getByRole("button", { name: "19:00" }).click();
+      await page.locator(".day").nth(0).getByRole("button", { name: "20:00" }).click();
+      await page.locator("#submit").click();
+      await page.getByText("Submitted as Edem. Your answer is saved.").waitFor();
+      await page.goto(`${url}${maybe.json.url}/today`);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.locator("#todayAnswer").innerText(), "YES*");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(217, 164, 0)", "yellow: the time is open");
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026, 19:00 or 20:00", "the times still tied");
+      assert.equal(await page.locator("#todayNote").innerText(), "* The time isn't settled yet. Check the poll for details.");
+      assert.equal(await page.locator("#todayNote a").getAttribute("href"), maybe.json.url);
+      await shot(page, "today-maybe");
 
       // Signed out: the sign-in screen first, then back to the today page.
       const fresh = await newContext({ viewport: { width: 1280, height: 900 } });
@@ -641,7 +661,7 @@ try {
       await other.locator("#todayAnswer").waitFor();
       assert.match(other.url(), /\/today$/);
       await fresh.close();
-      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM or a green YES; sign-in first when signed out");
+      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM, a green YES, or YES* with a note when the leading day's time is open; sign-in first when signed out");
     } catch (err) {
       await page.screenshot({ path: join(tmpdir(), "poll-browser-look.png"), fullPage: true }).catch(() => {});
       console.error("[look] failed; screenshot:", join(tmpdir(), "poll-browser-look.png"));

@@ -83,7 +83,7 @@ flowchart LR
 - `POST signin { credential, human, invite? }` → cookie, `{ ok, goto? }`; `403` if the address is on no list. `POST signout`.
 - `GET` → home: `{ today, emailReady, me, polls: [{ id, url, name, cadence, role, past, expiresOn, next }] }`.
 - `GET ?view=poll&id=[&as=owner|member]` → `{ today, me, poll: { …, rounds: [{ k, start, end, dates, responses, final, finalizeOn, leaders }], people?, invites? }, siteKey, emailReady, pollCount }`. `people` (owners only): `[{ email, role, name, userId, signedIn, legacy? }]`. The poll also carries `times`, `allDay`, `color`, `viewAs`, `viewOptions`, and `today: { url, text }` while its today page is on; `as` shows it as a lower role. Others' account keys are never sent, only `mine` and `editable`.
-- `GET ?view=today&id=` → `{ today, text, lang, answer, pollUrl, name }` (the today page; 404 when switched off).
+- `GET ?view=today&id=` → `{ today, text, lang, answer, timeOpen, times, pollUrl, name }` (the today page; 404 when switched off).
 - `GET ?view=admin` (admins) → `{ me, users, polls, emailReady, emailConfigured, emailSwitch, templates }`.
 - Actions (`POST { action, … }`): `vote`, `removeAnswer` (with `human`); `createPoll`, `updatePoll`, `deletePoll`, `finalize`, `unfinalize`, `allow { emails, role }`, `disallow { email }`, `invite`, `removeMember`, `sendEmail` (owners); `setRole`, `deleteUser`, `testEmail`, `setEmail { on }` (admins). `invite` and `sendEmail` need email switched on. Emailing actions add `emailed`, `emailFailed`, `emailError`.
 - Errors: `400` bad input, `401` no session or Google, `403` not allowed or failed human check, `404` not found (also for polls you are not in), `409` clash, `410` invite used or expired, `415` not JSON, `503` a service did not answer.
@@ -127,5 +127,6 @@ Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first roun
 - v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.
 - v0.9.0: access lists per poll gate sign-in and every request; `settings.email` switch; 10-day sessions.
 - v0.10.0: per-poll `times`, `allDay` and `color`; `public/js/look.mjs`; "View as" (`as`).
+- v0.12.0: the today page also answers from a clear leading day (`timeOpen`); today page classes renamed `today-*`.
 - v0.11.0: the today page (`todayPage`, `view=today`, `public/js/today.mjs`, route `/p/<poll>/today`).
 - v0.10.1: poll addresses `/p/<name>-<id>` (no creator); `ownerSlug` dropped on load.

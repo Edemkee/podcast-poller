@@ -465,17 +465,22 @@ main > .human-box, .human-box { padding: 0; }
 
 /* v0.11: a poll's today page. One question, today's date, and the answer, very large. */
 body.today-page .top, body.today-page .foot { display: none; }
-.today { min-height: 88vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 12px; }
-.today h1 { margin: 0; font: 800 clamp(1.8rem, 5vw, 3.4rem)/1.05 var(--display); letter-spacing: -0.02em; text-transform: uppercase; }
-.today h1 a { color: inherit; text-decoration: none; }
-.today h1 a:hover, .today h1 a:focus-visible { text-decoration: underline; text-decoration-thickness: 0.06em; text-underline-offset: 0.12em; }
+.today-view { min-height: 88vh; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px 12px; }
+.today-view h1 { margin: 0; font: 800 clamp(1.8rem, 5vw, 3.4rem)/1.05 var(--display); letter-spacing: -0.02em; text-transform: uppercase; }
+.today-view h1 a { color: inherit; text-decoration: none; }
+.today-view h1 a:hover, .today-view h1 a:focus-visible { text-decoration: underline; text-decoration-thickness: 0.06em; text-underline-offset: 0.12em; }
 .today-date { margin: 14px 0 0; color: var(--muted); font-size: clamp(1rem, 2vw, 1.3rem); }
 .today-answer { margin: clamp(32px, 8vh, 96px) 0 0; font: 900 clamp(6rem, 30vw, 24rem)/0.82 var(--display); letter-spacing: -0.04em; text-transform: uppercase; }
 .today-answer.yes { color: #1f9d55; }
 .today-answer.no { color: #d71920; }
+.today-answer.maybe { color: #d9a400; }
 @media (prefers-color-scheme: dark) {
   .today-answer.yes { color: #4ade80; }
   .today-answer.no { color: #ff4d5a; }
+  .today-answer.maybe { color: #f5c84c; }
 }
 .today-link { margin: 4px 0 0; font-weight: 700; }
 .today-link a { color: inherit; }
+.today-answer .star { font-size: 0.5em; vertical-align: top; margin-left: 0.04em; }
+.today-note { margin: clamp(20px, 4vh, 40px) 0 0; color: var(--muted); font-size: clamp(1rem, 2vw, 1.25rem); }
+.today-note a { color: inherit; }

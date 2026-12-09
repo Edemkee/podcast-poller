@@ -45,11 +45,12 @@ Tests:
   - v0.10.0: first release.
 
 ## Feature: Today page (minor)
-- Description: `/p/<poll>/today` shows the poll's question (a link to the poll), today's date in Hungarian or English, and a very large answer: green yes when today is a decided day of the poll, red no otherwise. Switched on, worded and given a language by owners and admins under "Manage this poll". Same access as the poll; refreshes every 5 minutes. While it is on, the poll page links to it under the poll's name, for owners and members alike.
+- Description: `/p/<poll>/today` shows the poll's question (a link to the poll), today's date in Hungarian or English, and a very large answer: green yes when today is a decided day of the poll, or (undecided) the clear leading day, with a yellow "Yes*" and a note to check the poll when several leading times are today; red no otherwise. The start time (or the tied times) follows the date. Switched on, worded and given a language by owners and admins under "Manage this poll". Same access as the poll; refreshes every 5 minutes. While it is on, the poll page links to it under the poll's name, for owners and members alike.
 - Config: `todayPage` in the poll; `TODAY_LANGS` in `src/poll-core.mjs`; `public/js/today.mjs`; styles `.today*`.
-- Tests: core: off by default (404), bad settings refused, text tidied, yes only on the decided day, owners see the setting, members get only the link, someone not on the list gets 404. browser: Hungarian "NEM" in red with the Hungarian date, English "YES" in green, the question links to the poll and the poll (as a member) links back, signed out → sign in → back to the page.
+- Tests: core: off by default (404), bad settings refused, text tidied, yes on the decided day, yes from a clear leading day (one time, or several with the time open), no when the lead is shared with another day, owners see the setting, members get only the link, someone not on the list gets 404. browser: Hungarian "NEM" in red with the Hungarian date, English "YES" in green, the question links to the poll and the poll (as a member) links back, signed out → sign in → back to the page.
 - Changes:
   - v0.11.0: first release.
+  - v0.12.0: a clear leading day counts; "Yes*" when its time is open.
 
 ## Feature: View as (minor)
 - Description: on a poll's page, admins can view it as Admin, Owner or Member, owners as Owner or Member. The server returns the poll as that role sees it; what they may do is unchanged. Kept in the address (`?as=`).
