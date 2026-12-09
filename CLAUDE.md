@@ -8,7 +8,7 @@ Newest decisions first. Each entry: date, decision, reason.
 
 ## 2026-12-09 (v0.12.0)
 
-- **The today page also answers from a clear leading day** (`todayView` in `src/poll-core.mjs`). Yes when today is a round's decided day, or when the round is undecided and every leading slot (`tally` leaders) is today. Several leading times that day give `timeOpen`: "Yes*" plus a note linking to the poll, to prompt a conversation about the time. A lead shared with another day is no. Replaces "never from a mere lead" (v0.11.0). Reason: owner request.
+- **The today page also answers from a clear leading day** (`todayView` in `src/poll-core.mjs`). Yes when today is a round's decided day, or when the round is undecided and every leading slot (`tally` leaders) is today. Several leading times that day give `timeOpen`: "Yes*" in yellow (green for yes, red for no) plus a note linking to the poll, to prompt a conversation about the time. `times` (the decided time, or the leading times; none for a whole day) are shown after the date. A lead shared with another day is no. Replaces "never from a mere lead" (v0.11.0). Reason: owner request.
 - **Class names of the today page start with `today-`** (`today-view`, `today-date`, `today-answer`, `today-note`), because `.today` already marks the current day's card in the poll grid. Reason: v0.11.0's `.today` stretched that card.
 
 ## 2026-12-09 (after v0.11.0)

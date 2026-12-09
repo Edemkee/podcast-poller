@@ -83,7 +83,7 @@ flowchart LR
 - `POST signin { credential, human, invite? }` → cookie, `{ ok, goto? }`; `403` if the address is on no list. `POST signout`.
 - `GET` → home: `{ today, emailReady, me, polls: [{ id, url, name, cadence, role, past, expiresOn, next }] }`.
 - `GET ?view=poll&id=[&as=owner|member]` → `{ today, me, poll: { …, rounds: [{ k, start, end, dates, responses, final, finalizeOn, leaders }], people?, invites? }, siteKey, emailReady, pollCount }`. `people` (owners only): `[{ email, role, name, userId, signedIn, legacy? }]`. The poll also carries `times`, `allDay`, `color`, `viewAs`, `viewOptions`, and `today: { url, text }` while its today page is on; `as` shows it as a lower role. Others' account keys are never sent, only `mine` and `editable`.
-- `GET ?view=today&id=` → `{ today, text, lang, answer, timeOpen, pollUrl, name }` (the today page; 404 when switched off).
+- `GET ?view=today&id=` → `{ today, text, lang, answer, timeOpen, times, pollUrl, name }` (the today page; 404 when switched off).
 - `GET ?view=admin` (admins) → `{ me, users, polls, emailReady, emailConfigured, emailSwitch, templates }`.
 - Actions (`POST { action, … }`): `vote`, `removeAnswer` (with `human`); `createPoll`, `updatePoll`, `deletePoll`, `finalize`, `unfinalize`, `allow { emails, role }`, `disallow { email }`, `invite`, `removeMember`, `sendEmail` (owners); `setRole`, `deleteUser`, `testEmail`, `setEmail { on }` (admins). `invite` and `sendEmail` need email switched on. Emailing actions add `emailed`, `emailFailed`, `emailError`.
 - Errors: `400` bad input, `401` no session or Google, `403` not allowed or failed human check, `404` not found (also for polls you are not in), `409` clash, `410` invite used or expired, `415` not JSON, `503` a service did not answer.

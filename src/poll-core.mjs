@@ -128,21 +128,24 @@ function todayView(p, today) {
   if (!page.enabled) throw new Refusal(404, "This poll has no today page.");
   let answer = false;
   let timeOpen = false;
+  let times = []; // the start time, or the times still tied; none for a whole day
   for (const k of visibleRounds(p, today)) {
     const round = p.rounds[String(k)] || { responses: {}, final: null };
     const dates = roundDates(p, k);
     if (!dates.includes(today)) continue;
     if (round.final) {
-      if (round.final.date === today) answer = true;
+      if (round.final.date === today) [answer, times] = [true, [round.final.time]];
       continue;
     }
     const { leaders } = tally(round, dates, isAllDay(p));
     if (leaders.length && leaders.every((l) => l.date === today)) {
       answer = true;
       timeOpen = leaders.length > 1;
+      times = leaders.map((l) => l.time);
     }
   }
-  return { today, text: page.text, lang: page.lang, answer, timeOpen: answer && timeOpen, pollUrl: pollUrl(p), name: p.name };
+  times = [...new Set(times.filter((t) => t !== ALL_DAY))].sort();
+  return { today, text: page.text, lang: page.lang, answer, timeOpen: answer && timeOpen, times: answer ? times : [], pollUrl: pollUrl(p), name: p.name };
 }
 
 const cleanName = (name) => {

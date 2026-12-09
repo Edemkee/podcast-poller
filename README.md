@@ -92,8 +92,9 @@ change, not a code change.
   address plus `/today` that shows a question you write (for example "Lesz-e
   ma társas?"), today's date and a huge answer: green "Igen"/"Yes" if today is
   the poll's decided day, or the clear leading day while it is undecided
-  ("Igen*"/"Yes*" and a note to check the poll when several times lead that
-  day), otherwise red "Nem"/"No", in Hungarian or English.
+  (a yellow "Igen*"/"Yes*" and a note to check the poll when several times lead
+  that day), otherwise red "Nem"/"No", in Hungarian or English. The start time
+  is shown after the date.
   Only people on the poll's list can open it.
 - **View as**: on a poll's page, the admin can switch the view to Owner or
   Member, and an owner to Member, to see what they see. Only the view changes.

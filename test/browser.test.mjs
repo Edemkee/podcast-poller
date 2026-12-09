@@ -607,7 +607,7 @@ try {
       await page.locator("#todayAnswer").waitFor();
       assert.equal(await page.title(), "Lesz-e ma társas?");
       assert.equal(await page.locator(".today-view h1").innerText(), "LESZ-E MA TÁRSAS?");
-      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.");
+      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.", "no: no time");
       assert.equal(await page.locator("#todayAnswer").innerText(), "NEM");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(215, 25, 32)", "red");
       assert.equal(await page.locator(".top").isVisible(), false, "nothing but the question, the date and the answer");
@@ -630,7 +630,7 @@ try {
       await post(page, { action: "updatePoll", pollId: made.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
       await page.goto(`${url}${made.json.url}/today`);
       await page.locator("#todayAnswer").waitFor();
-      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026");
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026, 20:00", "the start time next to the date");
       assert.equal(await page.locator("#todayAnswer").innerText(), "YES");
       assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "green");
       assert.equal(await page.locator("#todayNote").count(), 0, "decided: the time is set, no note");
@@ -647,7 +647,8 @@ try {
       await page.goto(`${url}${maybe.json.url}/today`);
       await page.locator("#todayAnswer").waitFor();
       assert.equal(await page.locator("#todayAnswer").innerText(), "YES*");
-      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "still green");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(217, 164, 0)", "yellow: the time is open");
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026, 19:00 or 20:00", "the times still tied");
       assert.equal(await page.locator("#todayNote").innerText(), "* The time isn't settled yet. Check the poll for details.");
       assert.equal(await page.locator("#todayNote a").getAttribute("href"), maybe.json.url);
       await shot(page, "today-maybe");

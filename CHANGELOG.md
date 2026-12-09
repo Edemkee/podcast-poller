@@ -5,7 +5,8 @@
 Minor: the today page also answers from a clear leading day; today's card fixed; the new address in the docs.
 
 ### Changed
-- The today page says yes (green) not only on the decided day but also when the poll is undecided and today is the clear leading day: every leading slot is today. If those are several times, it shows "Yes*"/"Igen*" and a note linking to the poll: the time isn't settled yet. A lead shared with another day is still no.
+- The today page says yes (green) not only on the decided day but also when the poll is undecided and today is the clear leading day: every leading slot is today. If those are several times, it shows "Yes*"/"Igen*" in yellow and a note linking to the poll: the time isn't settled yet. A lead shared with another day is still no.
+- The today page shows the start time after the date ("2026. december 9., 20:00"), or the times still tied ("19:00 vagy 20:00").
 - The docs give the live site as https://poll-everything.netlify.app/.
 
 ### Fixed
