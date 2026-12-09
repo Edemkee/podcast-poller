@@ -108,6 +108,26 @@ function cleanLook(body, { creating = false } = {}) {
   return out;
 }
 
+// The poll's "today" page (/p/<poll>/today): one question, answered yes or no.
+export const TODAY_LANGS = ["hu", "en"];
+const todayPageOf = (p) => ({ enabled: false, text: "", lang: "hu", ...(p.todayPage || {}) });
+function cleanTodayPage(raw) {
+  if (!raw || typeof raw !== "object") throw new Refusal(400, "Bad settings for the today page.");
+  const text = typeof raw.text === "string" ? raw.text.trim().replace(/\s+/g, " ") : "";
+  if (raw.enabled === true && !text) throw new Refusal(400, "Type the question for the today page.");
+  if (text.length > 80) throw new Refusal(400, "Keep the question to 80 characters.");
+  if (!TODAY_LANGS.includes(raw.lang)) throw new Refusal(400, "Choose Hungarian or English.");
+  return { enabled: raw.enabled === true, text, lang: raw.lang };
+}
+
+// Yes when a round of the poll has today as its decided day.
+function todayView(p, today) {
+  const page = todayPageOf(p);
+  if (!page.enabled) throw new Refusal(404, "This poll has no today page.");
+  const decided = visibleRounds(p, today).map((k) => (p.rounds[String(k)] || {}).final).find((f) => f && f.date === today);
+  return { today, text: page.text, lang: page.lang, answer: !!decided, pollUrl: pollUrl(p), name: p.name };
+}
+
 const cleanName = (name) => {
   const n = typeof name === "string" ? name.replace(/\s+/g, " ").trim() : "";
   if (!n) throw new Refusal(400, "Give the poll a name.");
@@ -173,6 +193,9 @@ function pollView(data, p, me, realAdmin, today, opts, nowMs, as) {
     role: viewAs === "member" ? "member" : viewAs === "owner" ? "owner" : roleIn(p, me.key) || (admin ? "admin" : null),
     manage, past: isPast(p, today), expiresOn: expiresOn(p), rounds,
     times: pollTimes(p), allDay, color: pollColor(p), viewAs, viewOptions,
+    ...(manage ? { todayPage: todayPageOf(p) } : {}),
+    // Everyone in the poll gets the link while the page is on.
+    ...(todayPageOf(p).enabled ? { today: { url: `${pollUrl(p)}/today`, text: todayPageOf(p).text } } : {}),
     notify: !!p.notify, finalizeAt: p.finalizeAt || null, finalizeWeekly: p.finalizeWeekly || null,
   };
   if (manage) {
@@ -310,6 +333,7 @@ function apply(data, body, ctx) {
         p.name = cleanName(body.name);
       }
       if (body.notify !== undefined) p.notify = body.notify === true;
+      if (body.todayPage !== undefined) p.todayPage = cleanTodayPage(body.todayPage);
       const look = cleanLook(body);
       if (look.allDay === false && !look.times && !(Array.isArray(p.times) && p.times.length)) look.times = DEFAULT_TIMES;
       Object.assign(p, look);
@@ -624,6 +648,9 @@ export async function handle(store, method, body, opts = {}) {
           if (query.view === "admin") {
             if (!admin) throw new Refusal(403, "Only an admin can see this page.");
             result = { status: 200, json: adminView(data, me, today, opts) };
+          } else if (query.view === "today") {
+            const p = needPoll(data, query.id, me, admin);
+            result = { status: 200, json: todayView(p, today) };
           } else if (query.view === "poll") {
             const p = needPoll(data, query.id, me, admin);
             result = { status: 200, json: pollView(data, p, me, admin, today, opts, nowMs, query.as) };

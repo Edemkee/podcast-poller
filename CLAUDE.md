@@ -1,4 +1,4 @@
-# podcast-poller: operative decisions
+# poll-everything: operative decisions
 
 A weekly poll for picking the podcast recording evening. Hosted on a free Netlify
 account, which deploys the `main` branch automatically. This project follows the
@@ -6,9 +6,16 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-09 (v0.11.0)
+
+- **Each poll can have a today page** (`todayPage: { enabled, text, lang: "hu" | "en" }`, GET `?view=today&id=`, page `/p/<poll>/today`, `public/js/today.mjs`). It answers yes only when today is the decided (`final`) day of a visible round, never from a mere lead. Same access as the poll (session, list, 404 otherwise, also when switched off). No site header or footer on it. Set by owners and admins under "Manage this poll"; while on, everyone in the poll gets a link under the poll's name (`poll.today`). Reason: owner request, one question answered at a glance, like their sample.
+- (v0.10.2 was never released on its own: its changes went out in v0.11.0.)
+
+- **The project is called poll-everything** (repository `Edemkee/poll-everything`, package name, document titles), since it is no longer one podcast poll. The owner renames the repository on GitHub (Claude sessions cannot change repository settings); GitHub redirects the old name, and Netlify follows the rename. Reason: owner request.
+
 ## 2026-12-09 (v0.10.1)
 
-- **Poll addresses are `/p/<name-slug>-<6-char id>`,** without the creator's name. Older `/p/<creator>/<name>-<id>` links still open the poll, and the page replaces the address with the current one (also after a rename). `ownerSlug` is dropped from the data on load. Reason: owner request ("remove adam-kosik from the path").
+- **Poll addresses are `/p/<name-slug>-<6-char id>`,** without the creator's name. Older `/p/<creator>/<name>-<id>` links still open the poll, and the page replaces the address with the current one (also after a rename). `ownerSlug` is dropped from the data on load. Reason: owner request (no creator name in the path).
 
 ## 2026-12-08 (v0.10.0)
 

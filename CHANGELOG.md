@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.11.0 - 2026-12-09
+
+Minor: a "today" page per poll, the project's new name, and a stale message fix.
+
+### Added
+- A poll's today page, `/p/<name>-<id>/today`: the owner's question (a link to the poll), today's date, and a very large answer, green "Igen"/"Yes" when today is the poll's decided day, red "Nem"/"No" otherwise. Set under "Manage this poll" (on or off, the question, Hungarian or English). Only people on the poll's list can open it; signed-out visitors sign in first and come back to it. It checks again every 5 minutes. While it is on, everyone in the poll finds a link to it under the poll's name.
+
+### Changed
+- The project is named poll-everything (package name and documents), to match the repository's new name.
+
+### Fixed
+- Under "Manage this poll", the previous "Saved." message no longer stays on screen while the next change is being saved.
+- The browser walkthrough waits for the right "Saved." (it could match "Your answer is saved.").
+
 ## v0.10.1 - 2026-12-09
 
 Patch: shorter poll addresses.

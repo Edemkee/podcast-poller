@@ -1,0 +1,29 @@
+// The poll's "today" page (/p/<poll>/today): its question, today's date, and a big yes or no
+// (green or red), in Hungarian or English. Yes means today is the poll's decided day.
+import { $, h, fill } from "./dom.mjs";
+import { view } from "./api.mjs";
+
+const WORDS = { hu: { yes: "Igen", no: "Nem", locale: "hu-HU" }, en: { yes: "Yes", no: "No", locale: "en-GB" } };
+
+export function todayScreen(data, pollId) {
+  document.body.classList.add("today-page");
+  let v = data;
+  function render() {
+    const w = WORDS[v.lang] || WORDS.hu;
+    document.title = v.text;
+    document.documentElement.lang = v.lang;
+    const date = new Date(`${v.today}T12:00:00Z`).toLocaleDateString(w.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
+    fill($("screen"), h("div", { class: "today" },
+      h("h1", {}, h("a", { href: v.pollUrl, title: v.name }, v.text)),
+      h("p", { class: "today-date" }, h("time", { datetime: v.today }, date)),
+      h("p", { class: `today-answer ${v.answer ? "yes" : "no"}`, id: "todayAnswer" }, v.answer ? w.yes : w.no)));
+  }
+  render();
+  // Stays right when left open: checks again every 5 minutes (and so after midnight).
+  setInterval(async () => {
+    try {
+      v = await view({ view: "today", id: pollId });
+      render();
+    } catch {}
+  }, 5 * 60 * 1000);
+}

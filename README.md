@@ -1,4 +1,4 @@
-# Recording night
+# poll-everything
 
 Polls for picking a recording evening: weekly, every few weeks, or one-off. People
 sign in with Google; each poll has a list of the email addresses allowed in, and
@@ -88,6 +88,11 @@ change, not a code change.
   the colour of the leading result. Optionally: decide automatically at a given
   day and time, and send emails. All of these except the days and how often
   can be changed later under "Manage this poll".
+- **Today page**: under "Manage this poll", switch on a page at the poll's
+  address plus `/today` that shows a question you write (for example "Lesz-e
+  ma társas?"), today's date and a huge answer: green "Igen"/"Yes" if today is
+  the poll's decided day, otherwise red "Nem"/"No", in Hungarian or English.
+  Only people on the poll's list can open it.
 - **View as**: on a poll's page, the admin can switch the view to Owner or
   Member, and an owner to Member, to see what they see. Only the view changes.
 - **Inviting** (only while email is on): on the poll's page, "Send invite"

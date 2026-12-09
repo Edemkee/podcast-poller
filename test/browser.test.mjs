@@ -394,7 +394,7 @@ try {
         assert.equal(mailsTo("bea@example.com").at(-1).subject, "Snacks");
         await page.locator("#notify").check();
         await page.getByRole("button", { name: "Save settings" }).click();
-        await page.getByText("Saved.").waitFor();
+        await page.getByText("Saved.", { exact: true }).waitFor();
         const before = mails.length;
         await tick(url, "2026-11-13T18:35:00Z"); // 19:35 in Budapest, 25 minutes before
         const soon = mails.slice(before).filter((m) => /Starting soon, at 20:00/.test(m.subject));
@@ -544,7 +544,8 @@ try {
       await leadColor("rgb(31, 138, 76)"); // green
       await page.getByRole("radio", { name: "Purple" }).click();
       await page.getByRole("button", { name: "Save settings" }).click();
-      await page.getByText("Saved.").waitFor();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      assert.equal(await page.locator("#manage > .note[role=status]").innerText(), "Saved.");
       await leadColor("rgb(124, 58, 237)"); // purple, after the owner changes it
       assert.equal(await page.locator("#screen").getAttribute("data-accent"), "purple");
       await shot(page, "look-2-poll");
@@ -573,7 +574,8 @@ try {
       await page.getByRole("radio", { name: "All day" }).click();
       assert.equal(await page.locator(".time-tags").count(), 0);
       await page.getByRole("button", { name: "Save settings" }).click();
-      await page.getByText("Saved.").waitFor();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      await page.getByRole("button", { name: "I can make Friday" }).waitFor();
       assert.deepEqual(await page.locator(".day").nth(0).locator(".chip").allInnerTexts(), ["I can make it"], "days only: no times, no “Other time”");
       assert.equal(await page.locator(".day").nth(0).getByRole("button", { name: "I can make Friday" }).getAttribute("aria-pressed"), "true", "the earlier answer counts as the day");
       await page.locator("#submit").click(); // Change my answer
@@ -590,6 +592,56 @@ try {
       const tagsNow = await page.locator(".time-tags li").evaluateAll((els) => els.map((e) => e.firstChild.textContent));
       assert.deepEqual(tagsNow, ["10:30", "20:00"], "switching back offers the same times");
       ok("[desktop] “All day”: days only, earlier answers count as the day, a whole day can be made final");
+
+      // The today page: Picnic is decided for Saturday, and today is Wednesday: “NEM”, in red.
+      await page.locator("#todayOn").check();
+      await page.locator("#todayText").fill("Lesz-e ma társas?");
+      await page.locator("#todayLang").selectOption("hu");
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      const todayUrl = await page.locator("#todayLink").getAttribute("href");
+      assert.match(todayUrl, /^\/p\/picnic-\w+\/today$/);
+      await page.goto(url + todayUrl);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.title(), "Lesz-e ma társas?");
+      assert.equal(await page.locator(".today h1").innerText(), "LESZ-E MA TÁRSAS?");
+      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.");
+      assert.equal(await page.locator("#todayAnswer").innerText(), "NEM");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(215, 25, 32)", "red");
+      assert.equal(await page.locator(".top").isVisible(), false, "nothing but the question, the date and the answer");
+      await shot(page, "today-no");
+      await page.locator(".today h1 a").click();
+      await page.waitForURL(/\/p\/picnic-\w+$/);
+      // …and back again from the poll, also as a member sees it.
+      await page.locator("#viewAsSelect").selectOption("member");
+      await page.getByText("You are seeing this poll as a member sees it.").waitFor();
+      assert.equal(await page.locator("#todayPageLink").innerText(), "Lesz-e ma társas? →");
+      await page.locator("#todayPageLink").click();
+      await page.locator("#todayAnswer").waitFor();
+      await page.goBack();
+      await page.locator("#viewAsSelect").selectOption("admin");
+      await page.locator("#adminLink").waitFor();
+
+      // A poll decided for today, in English: “YES”, in green.
+      const made = await post(page, { action: "createPoll", name: "Tonight", cadence: 0, dates: ["2026-11-11"] });
+      await post(page, { action: "finalize", pollId: made.json.pollId, round: 0, date: "2026-11-11", time: "20:00" });
+      await post(page, { action: "updatePoll", pollId: made.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
+      await page.goto(`${url}${made.json.url}/today`);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026");
+      assert.equal(await page.locator("#todayAnswer").innerText(), "YES");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "green");
+      await shot(page, "today-yes");
+
+      // Signed out: the sign-in screen first, then back to the today page.
+      const fresh = await newContext({ viewport: { width: 1280, height: 900 } });
+      const other = await fresh.newPage();
+      await other.goto(`${url}${made.json.url}/today`);
+      await google(other, ADMIN_ID, "Edem");
+      await other.locator("#todayAnswer").waitFor();
+      assert.match(other.url(), /\/today$/);
+      await fresh.close();
+      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM or a green YES; sign-in first when signed out");
     } catch (err) {
       await page.screenshot({ path: join(tmpdir(), "poll-browser-look.png"), fullPage: true }).catch(() => {});
       console.error("[look] failed; screenshot:", join(tmpdir(), "poll-browser-look.png"));

@@ -1,6 +1,6 @@
 {
-  "name": "podcast-poll",
-  "version": "0.10.1",
+  "name": "poll-everything",
+  "version": "0.11.0",
   "private": true,
   "type": "module",
   "scripts": {
