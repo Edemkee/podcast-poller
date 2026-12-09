@@ -1,16 +1,22 @@
 # Changelog
 
-## v0.10.1 - 2026-12-09
+## v0.10.2 - 2026-12-09
 
-Patch: shorter poll addresses, and a stale message fix.
+Patch: the project's new name, and a stale message fix.
 
 ### Changed
-- A poll's address is `/p/<name>-<id>`, without the creator's name. Older links with the name still open the poll, and the address bar switches to the short form.
-
 - The project is named poll-everything (package name and documents), to match the repository's new name.
 
 ### Fixed
 - Under "Manage this poll", the previous "Saved." message no longer stays on screen while the next change is being saved.
+- The browser walkthrough waits for the right "Saved." (it could match "Your answer is saved.").
+
+## v0.10.1 - 2026-12-09
+
+Patch: shorter poll addresses.
+
+### Changed
+- A poll's address is `/p/<name>-<id>`, without the creator's name. Older links with the name still open the poll, and the address bar switches to the short form.
 
 ## v0.10.0 - 2026-12-08
 
