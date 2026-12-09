@@ -8,7 +8,7 @@ Newest decisions first. Each entry: date, decision, reason.
 
 ## 2026-12-09 (v0.10.1)
 
-- **Poll addresses are `/p/<name-slug>-<6-char id>`,** without the creator's name. Older `/p/<creator>/<name>-<id>` links still open the poll, and the page replaces the address with the current one (also after a rename). `ownerSlug` is dropped from the data on load. Reason: owner request ("remove adam-kosik from the path").
+- **Poll addresses are `/p/<name-slug>-<6-char id>`,** without the creator's name. Older `/p/<creator>/<name>-<id>` links still open the poll, and the page replaces the address with the current one (also after a rename). `ownerSlug` is dropped from the data on load. Reason: owner request (no creator name in the path).
 
 ## 2026-12-08 (v0.10.0)
 

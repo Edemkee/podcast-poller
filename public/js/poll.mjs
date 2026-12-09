@@ -510,6 +510,8 @@ export function pollScreen(data) {
     if (busy) return;
     busy = true;
     manageMsg = { text: "", bad: false };
+    // The last action's message goes now, so it is not mistaken for this one's.
+    els.manage.querySelector(":scope > .note[role=status]")?.remove();
     render();
     try {
       const r = await send(body);
