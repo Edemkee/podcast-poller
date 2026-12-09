@@ -1,4 +1,4 @@
-# Recording night
+# poll-everything
 
 Polls for picking a recording evening: weekly, every few weeks, or one-off. People
 sign in with Google; each poll has a list of the email addresses allowed in, and

@@ -7,6 +7,8 @@ Patch: shorter poll addresses, and a stale message fix.
 ### Changed
 - A poll's address is `/p/<name>-<id>`, without the creator's name. Older links with the name still open the poll, and the address bar switches to the short form.
 
+- The project is named poll-everything (package name and documents), to match the repository's new name.
+
 ### Fixed
 - Under "Manage this poll", the previous "Saved." message no longer stays on screen while the next change is being saved.
 
