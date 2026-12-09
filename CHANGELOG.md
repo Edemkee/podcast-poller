@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.10.1 - 2026-12-09
+
+Patch: shorter poll addresses.
+
+### Changed
+- A poll's address is `/p/<name>-<id>`, without the creator's name. Older links with the name still open the poll, and the address bar switches to the short form.
+
 ## v0.10.0 - 2026-12-08
 
 Minor: suggested start times per poll, all-day polls, a results colour, and "View as".

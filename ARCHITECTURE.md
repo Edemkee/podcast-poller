@@ -95,7 +95,7 @@ One document, `polls.json`:
 { "version": 2,
   "settings": { "email": false },
   "users":   { "<account key>": { "id": "<account key>", "email": "ana@…", "name": "Ana", "createdAt": "…", "lastSeen": "…" } },
-  "polls":   { "<id>": { "id": "k3x9qa", "slug": "recording-night", "ownerSlug": "edem", "name": "Recording night",
+  "polls":   { "<id>": { "id": "k3x9qa", "slug": "recording-night", "name": "Recording night",
                          "createdBy": "<key>", "createdAt": "…", "cadence": 1, "dates": ["2026-11-09", …], "anchor": "2026-11-09",
                          "members": { "<key>": "owner" | "member" }, "access": { "<email>": "owner" | "member" }, "notify": true,
                          "times": ["19:00", "20:00"], "allDay": false, "color": "red",
@@ -125,3 +125,4 @@ Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first roun
 - v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.
 - v0.9.0: access lists per poll gate sign-in and every request; `settings.email` switch; 10-day sessions.
 - v0.10.0: per-poll `times`, `allDay` and `color`; `public/js/look.mjs`; "View as" (`as`).
+- v0.10.1: poll addresses `/p/<name>-<id>` (no creator); `ownerSlug` dropped on load.

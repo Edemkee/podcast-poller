@@ -199,7 +199,7 @@ const ana = await as(s, t0, "ana-id", "Ana");
 r = await get(s, ana);
 assert.equal(r.json.polls[0].role, "member", "listed, and their old answers are theirs");
 r = await get(s, admin, { view: "poll", id: legacyPoll.id });
-assert.equal(r.json.poll.url, `/p/edem-kee/recording-night-${legacyPoll.id}`, "the admin's name goes into the address at their first sign-in");
+assert.equal(r.json.poll.url, `/p/recording-night-${legacyPoll.id}`, "the name and id only, no creator");
 assert.equal(r.json.poll.role, "owner");
 const thisRound = r.json.poll.rounds[0];
 assert.deepEqual(thisRound.dates, ["2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13"]);
@@ -284,7 +284,7 @@ for (const [body, why] of [
 r = await mk({ dates: ["2026-12-20", "2026-12-09", "2026-12-09"], finalizeAt: { date: "2026-12-18", time: "18:00" }, notify: true });
 assert.equal(r.status, 200, r.json.error);
 const once = r.json;
-assert.match(once.url, new RegExp(`^/p/edem-kee/board-games-${once.pollId}$`));
+assert.match(once.url, new RegExp(`^/p/board-games-${once.pollId}$`));
 r = await mk({ name: "Fortnightly", cadence: 2, dates: ["2026-12-10", "2026-12-17"], finalizeWeekly: { weekday: 2, time: "12:00" } });
 assert.equal(r.status, 200, r.json.error);
 const biweekly = r.json.pollId;
@@ -294,7 +294,7 @@ assert.deepEqual(r.json.poll.rounds.map((x) => x.finalizeOn), [{ date: "2026-12-
 const fortnight = s.peek().polls[biweekly];
 assert.equal(currentRound(fortnight, "2026-12-21"), 1);
 assert.deepEqual(roundDates(fortnight, 3), ["2027-01-21", "2027-01-28"]);
-ok("creating polls: owners and admins only; name, cadence (one time, 1–4 weeks), days within 90 days and one stretch, finalization; address /p/<creator>/<name>-<id>");
+ok("creating polls: owners and admins only; name, cadence (one time, 1–4 weeks), days within 90 days and one stretch, finalization; address /p/<name>-<id>");
 
 r = await get(s, admin);
 assert.deepEqual(r.json.polls.map((p) => p.name).sort(), ["Board games", "Elsewhere", "Fortnightly", "Recording night"]);
@@ -379,7 +379,7 @@ assert.equal(r.status, 200);
 assert.deepEqual(mail.sent.map((m) => m.to).sort(), ["admin-google-id@example.com", "ana-id@example.com", "ben-id@example.com"]);
 assert.equal(mail.sent[0].subject, "Tonight");
 assert.match(mail.sent[0].text, /Bring the mic\.\nSee you!/);
-assert.match(mail.sent[0].text, new RegExp(`https://poll\\.example/p/edem-kee/recording-night-${pid}`));
+assert.match(mail.sent[0].text, new RegExp(`https://poll\\.example/p/recording-night-${pid}`));
 assert.match(mail.sent[0].html, /<p[^>]*>Bring the mic\.<\/p>/);
 ok("owners see members with emails, remove members (answers too, never the last owner), and email everyone in the poll");
 

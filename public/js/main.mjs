@@ -20,7 +20,8 @@ async function start() {
   $("humanBox").hidden = true;
   const invite = /^\/invite\/([\w-]+)$/.exec(path);
   if (invite) return signInScreen({ invite: invite[1] });
-  const poll = /^\/p\/[^/]+\/([^/]+)$/.exec(path);
+  // /p/<name>-<id>, or the older /p/<creator>/<name>-<id>: only the id counts.
+  const poll = /^\/p\/(?:[^/]+\/)?([^/]+)$/.exec(path);
   let params, screen;
   if (path === "/") [params, screen] = [{}, homeScreen];
   else if (path === "/new") [params, screen] = [{}, createScreen];

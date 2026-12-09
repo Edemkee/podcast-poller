@@ -78,7 +78,7 @@ change, not a code change.
   lists again.
 - **Your polls**: after signing in you see the polls you are in, with an
   Active/Past switch and a filter by name or address. If you are in just one
-  poll and cannot create polls, it opens straight away. A poll's address (`/p/<creator>/<name>-<id>`)
+  poll and cannot create polls, it opens straight away. A poll's address (`/p/<name>-<id>`)
   always opens that poll.
 - **Creating a poll** (the admin, and anyone who owns a poll): name, how often
   (once, or every 1, 2, 3 or 4 weeks), and the days, from today up to 90 days

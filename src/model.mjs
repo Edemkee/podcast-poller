@@ -7,7 +7,7 @@
 //   invites: { "<sha256 of the token>": { pollId, email, by, createdAt, expiresAt, usedAt? } }
 // }
 //
-// Poll: { id, slug, ownerSlug, name, createdBy, createdAt,
+// Poll: { id, slug, name, createdBy, createdAt,
 //         cadence: 0 (one time) | 1..4 (every N weeks),
 //         dates: ["YYYY-MM-DD", …]   the days of the first round,
 //         anchor: "YYYY-MM-DD"       the Monday of the first round's first week,
@@ -46,7 +46,9 @@ export const newPollId = () => {
 };
 
 // The poll's address: who made it, what it is called, and its id (which is what counts).
-export const pollUrl = (p) => `/p/${p.ownerSlug || "poll"}/${p.slug}-${p.id}`;
+// /p/<name>-<id>: only the id is looked up, so a renamed poll's old links keep working, and
+// so do the /p/<creator>/<name>-<id> links of v0.8.0 to v0.10.0 (the page swaps them for this one).
+export const pollUrl = (p) => `/p/${p.slug}-${p.id}`;
 
 // settings.email: the site-wide email switch (admins), off until switched on.
 export const emptyData = () => ({ version: 2, settings: { email: false }, users: {}, polls: {}, invites: {} });
@@ -156,7 +158,7 @@ function migrateV1(raw, { today, admins, nowIso }) {
   const anchor = weeks[0] || mondayOf(today);
   const admin = admins[0] || null;
   const p = {
-    id: newPollId(), slug: "recording-night", ownerSlug: "", name: "Recording night",
+    id: newPollId(), slug: "recording-night", name: "Recording night",
     createdBy: admin, createdAt: nowIso, cadence: 1,
     dates: Array.from({ length: 7 }, (_, i) => addDays(anchor, i)), anchor,
     members: admin ? { [admin]: "owner" } : {}, access: {}, notify: false, finalizeAt: null, finalizeWeekly: null, rounds: {},
@@ -184,6 +186,8 @@ export function load(raw, ctx) {
     if (!data[key] || typeof data[key] !== "object" || Array.isArray(data[key])) data[key] = {};
   }
   if (!data.settings || typeof data.settings !== "object") data.settings = { email: false };
+  // The creator's name left poll addresses in v0.10.1.
+  for (const p of Object.values(data.polls)) delete p.ownerSlug;
   // Access lists arrived in v0.9.0: a poll without one gets its members' known addresses.
   for (const p of Object.values(data.polls)) {
     if (p.access && typeof p.access === "object" && !Array.isArray(p.access)) continue;

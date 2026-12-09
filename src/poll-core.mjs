@@ -295,7 +295,7 @@ function apply(data, body, ctx) {
       const look = cleanLook(body, { creating: true });
       const id = newPollId();
       const p = data.polls[id] = {
-        id, slug: slugify(name), ownerSlug: slugify(me.name), name, createdBy: me.key, createdAt: nowIso,
+        id, slug: slugify(name), name, createdBy: me.key, createdAt: nowIso,
         cadence, dates, anchor: mondayOf(dates[0]),
         members: { [me.key]: "owner" }, notify: body.notify === true, ...fin, ...look, rounds: {},
         access: data.users[me.key] && data.users[me.key].email ? { [data.users[me.key].email]: "owner" } : {},
@@ -603,8 +603,6 @@ export async function handle(store, method, body, opts = {}) {
         let u = data.users[key];
         if (!u && Object.keys(data.users).length >= MAX_USERS) throw new Refusal(403, "The site is not taking new sign-ins right now.");
         u = data.users[key] = { id: key, email, name: pre.name, createdAt: u ? u.createdAt : nowIso, lastSeen: nowIso };
-        // Polls carried over from before multi-poll support get their creator's name in the address.
-        for (const p of Object.values(data.polls)) if (!p.ownerSlug && p.createdBy === key) p.ownerSlug = slugify(u.name);
         syncAccess(data, u, admin);
         const goto = invited ? pollUrl(invited) : null;
         changed = true;

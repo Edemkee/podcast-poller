@@ -16,6 +16,8 @@ export function pollScreen(data) {
   let viewAs = new URLSearchParams(location.search).get("as") || null;
   const account = () => showAccount(v.me, { back: v.pollCount > 1 || v.me.canCreate || v.me.admin });
   account();
+  // An older or renamed address shows the poll's current one, keeping "?as=".
+  if (location.pathname !== v.poll.url) history.replaceState(null, "", v.poll.url + location.search);
 
   // ---------- state ----------
   let which = 0;            // which round is on screen (0 = the one running now)

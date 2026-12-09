@@ -18,13 +18,14 @@ Tests:
   - v0.9.0: access lists gate sign-in; 10-day sessions.
 
 ## Feature: Polls and the poll list (major)
-- Description: several polls, each with a name, a cadence (one-time, or every 1–4 weeks), days from today up to 90 days ahead, and its own address `/p/<creator>/<name>-<id>`. Admins and owners of any poll create them. "Your polls" lists yours with Active/Past tabs and a filter by name or address; with one poll and nothing to create it opens straight away; "← All polls" goes back. Repeating polls show this round and the next; one-time polls go to Past after their last day and are deleted 7 days later. The poll from v0.7.0 was carried over as the admin's weekly "Recording night".
+- Description: several polls, each with a name, a cadence (one-time, or every 1–4 weeks), days from today up to 90 days ahead, and its own address `/p/<name>-<id>` (older links with the creator's name still work). Admins and owners of any poll create them. "Your polls" lists yours with Active/Past tabs and a filter by name or address; with one poll and nothing to create it opens straight away; "← All polls" goes back. Repeating polls show this round and the next; one-time polls go to Past after their last day and are deleted 7 days later. The poll from v0.7.0 was carried over as the admin's weekly "Recording night".
 - Related minor features: the calendar picker; "a weekly poll's days must fit in one week" hint; round tabs ("This week / Next week"); "Poll not found" for polls you are not in; deleting a poll; renaming.
 - Config: `MAX_DAYS_AHEAD` (90), `KEEP_PAST_DAYS` (7) in `src/model.mjs`; `POLL_TZ`.
 - Tests: core: creating (who, name, cadence, days, address); lists; migration; expiry and deletion. browser: migrated poll on the list and its address; creating a one-time poll (90-day limit, automatic decision); weekly days hint; filter and tabs; a stranger gets "Poll not found".
 - Changes:
   - v0.1: one weekly poll.
   - v0.8.0: several polls, cadence, addresses, list.
+  - v0.10.1: addresses without the creator's name.
 
 ## Feature: Access lists, members, invites and roles (major)
 - Description: roles are admin (`ADMIN_KEYS`, everything), owner (per poll: settings, people, deciding, emailing) and member (answers). Each poll lists the email addresses allowed in, with their role; owners add several at once and remove them (their answers go too; never the last owner). Memberships follow the lists. While email is on, owners can also invite by email: a link that works once, for 15 minutes, only for the Google account with that address (only a hash of the token is stored); accepting it puts the address on the list.
