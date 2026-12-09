@@ -41,3 +41,4 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 35 | Suggested start times per poll (1-8, :00 or :30, 24-hour, default 19:00 and 20:00, "Other time" kept) or "All day" (days only) | done | v0.10.0; owner request 2026-12-08 |
 | 36 | Poll addresses without the creator's name (`/p/<name>-<id>`) | done | v0.10.1; owner request 2026-12-09 |
 | 37 | Rename the repository to poll-everything | in progress | v0.10.1 renames it in the files; the owner renames it on GitHub (Settings > Repository name) |
+| 38 | A "today" page per poll: question, date, green yes / red no (Hungarian or English), owner-configured | done | v0.11.0; owner request 2026-12-09 |

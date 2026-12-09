@@ -368,6 +368,14 @@ export function pollScreen(data) {
     const look = { allDay: p.allDay, times: [...p.times], color: p.color };
     const timesBox = timesEditor(look);
     const colorBox = colorPicker(look, { onChange: () => { $("screen").dataset.accent = look.color; } });
+    // The today page.
+    const tp = p.todayPage || { enabled: false, text: "", lang: "hu" };
+    const tpOn = h("input", { type: "checkbox", id: "todayOn", checked: tp.enabled });
+    const tpText = h("input", { type: "text", id: "todayText", maxlength: 80, value: tp.text, placeholder: "Lesz-e ma társas?", "aria-label": "Question on the today page" });
+    const tpLang = h("select", { id: "todayLang", "aria-label": "Language of the answer" },
+      h("option", { value: "hu", selected: tp.lang === "hu" }, "Hungarian (igen / nem)"),
+      h("option", { value: "en", selected: tp.lang === "en" }, "English (yes / no)"));
+    const todayHref = `${p.url}/today`;
     const finBox = h("div", { class: "finalize" });
     const lastDay = round().dates[round().dates.length - 1];
     function drawFin() {
@@ -394,12 +402,20 @@ export function pollScreen(data) {
       e.preventDefault();
       manageAct({ action: "updatePoll", pollId, name: nameInput.value, notify: notifyBox.checked,
         allDay: look.allDay, times: look.times, color: look.color,
+        todayPage: { enabled: tpOn.checked, text: tpText.value, lang: tpLang.value },
         ...(p.cadence ? { finalizeWeekly: fin } : { finalizeAt: fin }) }, "Saved.");
     } },
       h("h3", {}, "Settings"),
       h("label", { class: "field" }, h("span", {}, "Name"), nameInput),
       timesBox,
       colorBox,
+      h("div", { class: "field today-settings" },
+        h("span", {}, "Today page"),
+        h("label", { class: "check" }, tpOn, " Show a page that answers whether the event is today"),
+        h("label", { class: "field" }, h("span", {}, "Question"), tpText),
+        h("label", { class: "field" }, h("span", {}, "Answer in"), tpLang),
+        h("p", { class: "hint" }, "It says yes (green) on the day the poll has decided, otherwise no (red). Only people on this poll's list can open it: ",
+          tp.enabled ? h("a", { href: todayHref, id: "todayLink" }, location.origin + todayHref) : `${location.origin + todayHref} (after saving).`)),
       h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in this poll"),
       h("p", { class: "hint" }, "A nudge after 3 days without answers, the decision, and reminders a day and 30 minutes before.",
         v.emailReady ? "" : " Email is off for the whole site at the moment, so nothing goes out yet."),

@@ -520,6 +520,26 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   assert.deepEqual(m.sent.filter((x) => /Coming up/.test(x.subject)).map((x) => x.subject), ["Coming up: Friday 11 December (“Still allowed”)", "Coming up: Friday 11 December (“Still allowed”)"]);
   for (const t of ["2026-12-10T22:30:00Z", "2026-12-10T22:45:00Z", "2026-12-11T07:45:00Z"]) await tick(t);
   assert.equal(m.sent.filter((x) => /Starting soon/.test(x.subject)).length, 0, "no “starting soon” for a whole day");
+  // The today page: off until set up; yes only when today is the decided day.
+  r = await get(store, mia, { view: "today", id });
+  assert.equal(r.status, 404, "off by default");
+  for (const bad of [{ enabled: true, text: " ", lang: "hu" }, { enabled: true, text: "x", lang: "de" }, { enabled: true, text: "x".repeat(81), lang: "en" }]) {
+    r = await post(store, boss, { action: "updatePoll", pollId: id, todayPage: bad });
+    assert.equal(r.status, 400);
+  }
+  r = await post(store, boss, { action: "updatePoll", pollId: id, todayPage: { enabled: true, text: "  Lesz-e   ma társas? ", lang: "hu" } });
+  assert.equal(r.status, 200, r.json.error);
+  const on = (iso) => get(store, { ...mia, now: new Date(iso) }, { view: "today", id });
+  r = await on("2026-12-11T10:00:00Z"); // the decided day, Friday 11
+  assert.deepEqual([r.json.text, r.json.lang, r.json.today, r.json.answer, r.json.pollUrl], ["Lesz-e ma társas?", "hu", "2026-12-11", true, `/p/slots-${id}`]);
+  r = await on("2026-12-10T10:00:00Z");
+  assert.equal(r.json.answer, false, "another day: no");
+  r = await get(store, mia, { view: "poll", id });
+  assert.equal(r.json.poll.todayPage.text, "Lesz-e ma társas?", "owners see the setting");
+  const outsider = await (async () => { await allow(store, boss, (await post(store, boss, { action: "createPoll", name: "Other", cadence: 1, dates: ["2026-12-10"] })).json.pollId, "zed@example.com"); return as(store, at(T0), "zed", "Zed"); })();
+  r = await get(store, outsider, { view: "today", id });
+  assert.equal(r.status, 404, "not on this poll's list: nothing");
+  ok("the today page: set by the owner (question, Hungarian or English), yes only on the decided day, for the poll's people only");
   ok("start times: 1–8 on the hour or half hour (default 19:00 and 20:00) or days only, kept when switching; results colour; admins and owners view as a lower role without losing it");
 }
 

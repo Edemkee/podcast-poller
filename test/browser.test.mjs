@@ -592,6 +592,47 @@ try {
       const tagsNow = await page.locator(".time-tags li").evaluateAll((els) => els.map((e) => e.firstChild.textContent));
       assert.deepEqual(tagsNow, ["10:30", "20:00"], "switching back offers the same times");
       ok("[desktop] “All day”: days only, earlier answers count as the day, a whole day can be made final");
+
+      // The today page: Picnic is decided for Saturday, and today is Wednesday: “NEM”, in red.
+      await page.locator("#todayOn").check();
+      await page.locator("#todayText").fill("Lesz-e ma társas?");
+      await page.locator("#todayLang").selectOption("hu");
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByText("Saved.", { exact: true }).waitFor();
+      const todayUrl = await page.locator("#todayLink").getAttribute("href");
+      assert.match(todayUrl, /^\/p\/picnic-\w+\/today$/);
+      await page.goto(url + todayUrl);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.title(), "Lesz-e ma társas?");
+      assert.equal(await page.locator(".today h1").innerText(), "LESZ-E MA TÁRSAS?");
+      assert.equal(await page.locator(".today-date").innerText(), "2026. november 11.");
+      assert.equal(await page.locator("#todayAnswer").innerText(), "NEM");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(215, 25, 32)", "red");
+      assert.equal(await page.locator(".top").isVisible(), false, "nothing but the question, the date and the answer");
+      await shot(page, "today-no");
+      await page.locator(".today h1 a").click();
+      await page.waitForURL(/\/p\/picnic-\w+$/);
+
+      // A poll decided for today, in English: “YES”, in green.
+      const made = await post(page, { action: "createPoll", name: "Tonight", cadence: 0, dates: ["2026-11-11"] });
+      await post(page, { action: "finalize", pollId: made.json.pollId, round: 0, date: "2026-11-11", time: "20:00" });
+      await post(page, { action: "updatePoll", pollId: made.json.pollId, todayPage: { enabled: true, text: "Is it on tonight?", lang: "en" } });
+      await page.goto(`${url}${made.json.url}/today`);
+      await page.locator("#todayAnswer").waitFor();
+      assert.equal(await page.locator(".today-date").innerText(), "11 November 2026");
+      assert.equal(await page.locator("#todayAnswer").innerText(), "YES");
+      assert.equal(await page.locator("#todayAnswer").evaluate((el) => getComputedStyle(el).color), "rgb(31, 157, 85)", "green");
+      await shot(page, "today-yes");
+
+      // Signed out: the sign-in screen first, then back to the today page.
+      const fresh = await newContext({ viewport: { width: 1280, height: 900 } });
+      const other = await fresh.newPage();
+      await other.goto(`${url}${made.json.url}/today`);
+      await google(other, ADMIN_ID, "Edem");
+      await other.locator("#todayAnswer").waitFor();
+      assert.match(other.url(), /\/today$/);
+      await fresh.close();
+      ok("[desktop] the today page: the question (a link to the poll), the date in its language, a red NEM or a green YES; sign-in first when signed out");
     } catch (err) {
       await page.screenshot({ path: join(tmpdir(), "poll-browser-look.png"), fullPage: true }).catch(() => {});
       console.error("[look] failed; screenshot:", join(tmpdir(), "poll-browser-look.png"));
