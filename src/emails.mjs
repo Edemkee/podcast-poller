@@ -13,6 +13,8 @@ function wrap(lines, link, linkText) {
 }
 
 const slots = (lead) => lead.times.join(" or ");
+// "day" is a whole day (an all-day poll): no start time to name.
+const whole = (t) => t === "day";
 
 export const templates = {
   invite: ({ pollName, by, link, minutes }) => ({
@@ -34,17 +36,17 @@ export const templates = {
     ...wrap([
       `Nobody has answered “${pollName}” for a few days, and you have not picked your evenings yet.`,
       lead
-        ? `The leading day so far is ${longDate(lead.date)}, at ${slots(lead)}.`
+        ? `The leading day so far is ${longDate(lead.date)}${whole(lead.times[0]) ? "" : `, at ${slots(lead)}`}.`
         : "No evening has been picked yet.",
       "Mark the evenings you can make, so the group can settle on one.",
     ], link, "Answer the poll"),
   }),
 
   finalized: ({ pollName, lead, link }) => ({
-    subject: `Decided: ${longDate(lead.date)}, ${lead.times[0]} (“${pollName}”)`,
+    subject: `Decided: ${longDate(lead.date)}${whole(lead.times[0]) ? "" : `, ${lead.times[0]}`} (“${pollName}”)`,
     ...wrap([
       `“${pollName}” is decided.`,
-      lead.times.length > 1
+      whole(lead.times[0]) ? `It is ${longDate(lead.date)}.` : lead.times.length > 1
         ? `${longDate(lead.date)}: the leading start times were ${slots(lead)}; it is ${lead.times[0]}.`
         : `It is ${longDate(lead.date)} at ${lead.times[0]}.`,
     ], link, "See the poll"),
@@ -52,8 +54,8 @@ export const templates = {
 
   // Sent about a day ahead (later, if the leading slot changes within the last day).
   dayBefore: ({ pollName, slot, link }) => ({
-    subject: `Coming up: ${longDate(slot.date)} at ${slot.time} (“${pollName}”)`,
-    ...wrap([`A reminder: “${pollName}” is on ${longDate(slot.date)} at ${slot.time}.`], link, "See the poll"),
+    subject: `Coming up: ${longDate(slot.date)}${whole(slot.time) ? "" : ` at ${slot.time}`} (“${pollName}”)`,
+    ...wrap([`A reminder: “${pollName}” is on ${longDate(slot.date)}${whole(slot.time) ? "" : ` at ${slot.time}`}.`], link, "See the poll"),
   }),
 
   soon: ({ pollName, slot, link }) => ({

@@ -1,14 +1,21 @@
 // One poll: its rounds (this week and next for a weekly poll), the answer form, results,
 // answers, and for its owners the tools to decide, invite, remove, email and change it.
-import { $, h, fill, fmt, addDays, rangeLabel, cadenceLabel, timeNode, clock, note, smooth, PRESETS, WEEKDAYS } from "./dom.mjs";
+import { $, h, fill, fmt, addDays, rangeLabel, cadenceLabel, timeNode, clock, note, smooth, WEEKDAYS } from "./dom.mjs";
+import { timesEditor, colorPicker } from "./look.mjs";
 import { view, send, signedOut } from "./api.mjs";
 import { showAccount, placeHuman, problem } from "./chrome.mjs";
 import { createHuman } from "./human.mjs";
 
+const ROLE_LABELS = { admin: "Admin", owner: "Owner", member: "Member" };
+
 export function pollScreen(data) {
   let v = data; // { today, me, poll, siteKey, emailReady, pollCount }
   const pollId = v.poll.id;
-  showAccount(v.me, { back: v.pollCount > 1 || v.me.canCreate || v.me.admin });
+  // "View as" (admins and owners): which role's view is on screen. It is kept in the address
+  // (?as=member) so a reload keeps it; the role itself never changes.
+  let viewAs = new URLSearchParams(location.search).get("as") || null;
+  const account = () => showAccount(v.me, { back: v.pollCount > 1 || v.me.canCreate || v.me.admin });
+  account();
 
   // ---------- state ----------
   let which = 0;            // which round is on screen (0 = the one running now)
@@ -22,6 +29,8 @@ export function pollScreen(data) {
   let manageMsg = { text: "", bad: false };
 
   const P = () => v.poll;
+  const ALL = "day"; // an all-day poll's only "time"
+  const slotKeys = () => (P().allDay ? [ALL] : P().times);
   const round = () => P().rounds[which] || P().rounds[0];
   const weekly = () => P().cadence === 1;
   const mine = () => Object.values(round().responses).find((r) => r.mine) || null;
@@ -31,15 +40,20 @@ export function pollScreen(data) {
   // ---------- draft <-> answer ----------
   function emptyDraft() {
     away = false;
-    return Object.fromEntries(round().dates.map((d) => [d, { "19:00": false, "20:00": false, other: false, otherTime: "21:00" }]));
+    return Object.fromEntries(round().dates.map((d) => [d, { ...Object.fromEntries(slotKeys().map((t) => [t, false])), other: false, otherTime: "21:00" }]));
   }
   function draftFrom(r) {
     const d = emptyDraft();
     away = !!r.away || !Object.keys(r.slots || {}).length;
     for (const [day, times] of Object.entries(r.slots || {})) {
       if (!d[day]) continue;
+      if (P().allDay) {
+        if (times.length) d[day][ALL] = true; // times given before it became all-day count as the day
+        continue;
+      }
       for (const t of times) {
-        if (PRESETS.includes(t)) d[day][t] = true;
+        if (t === ALL) continue;
+        if (P().times.includes(t)) d[day][t] = true;
         else Object.assign(d[day], { other: true, otherTime: t });
       }
     }
@@ -48,8 +62,8 @@ export function pollScreen(data) {
   function slotsFromDraft() {
     const slots = {};
     for (const [day, pick] of Object.entries(draft)) {
-      const times = PRESETS.filter((t) => pick[t]);
-      if (pick.other && pick.otherTime) times.push(pick.otherTime);
+      const times = slotKeys().filter((t) => pick[t]);
+      if (!P().allDay && pick.other && pick.otherTime) times.push(pick.otherTime);
       if (times.length) slots[day] = [...new Set(times)];
     }
     return slots;
@@ -69,7 +83,9 @@ export function pollScreen(data) {
     const responses = Object.values(round().responses);
     for (const r of responses) {
       for (const [day, times] of Object.entries(r.slots || {})) {
-        for (const t of times) {
+        // As on the server: an all-day poll counts an answer once per day.
+        const counted = P().allDay ? (times.length ? [ALL] : []) : times.filter((t) => t !== ALL);
+        for (const t of counted) {
           const list = ((byDay[day] ||= {})[t] ||= []);
           list.push(r.name);
           top = Math.max(top, list.length);
@@ -83,10 +99,14 @@ export function pollScreen(data) {
     return { top, leaders, ranked, total: responses.length };
   }
   const awayOf = (r) => !!r.away || !Object.keys(r.slots || {}).length;
+  // A start time, highlighted when it is not one of the poll's suggested times; nothing for a whole day.
+  const at = (t) => (t === ALL ? null : timeNode(t, P().times));
+  const evening = () => (P().allDay ? "day" : "evening");
 
   // ---------- the screen, built once ----------
   const els = {
     title: h("div", { class: "poll-title" }),
+    viewing: h("div", { class: "view-as", id: "viewAs" }),
     rounds: h("div", { class: "tabs rounds", role: "tablist", "aria-label": "Round" }),
     verdict: h("section", { class: "verdict", id: "verdict", "aria-live": "polite" }),
     as: h("p", { class: "as", id: "answeringAs" }),
@@ -101,7 +121,7 @@ export function pollScreen(data) {
   };
   const form = h("form", { class: "answer", id: "answer", novalidate: true },
     els.as, els.week, h("div", { class: "send" }, els.submit, els.cancel, els.clear, els.barNote));
-  fill($("screen"), els.title, els.rounds, els.verdict, form, h("div", { class: "outcome" }, els.results, els.people), els.manage);
+  fill($("screen"), els.title, els.viewing, els.rounds, els.verdict, form, h("div", { class: "outcome" }, els.results, els.people), els.manage);
   placeHuman(form);
 
   const human = createHuman({
@@ -113,9 +133,40 @@ export function pollScreen(data) {
 
   // ---------- drawing ----------
   function renderTitle() {
-    document.title = `${P().name} · Recording night`;
+    document.title = P().name;
+    $("screen").dataset.accent = P().color;
     fill(els.title, h("p", { class: "kicker" }, [cadenceLabel(P().cadence), P().role === "owner" ? "You own this poll" : P().role === "admin" ? "Admin" : null].filter(Boolean).join(" · ")),
       h("h2", { class: "poll-name" }, P().name));
+  }
+
+  function renderViewAs() {
+    const options = P().viewOptions || [];
+    if (options.length < 2) return fill(els.viewing);
+    const real = options[0];
+    fill(els.viewing,
+      h("label", { class: "inline" }, h("span", {}, "View as"),
+        h("select", { id: "viewAsSelect", disabled: busy, onchange: (e) => switchView(e.target.value) },
+          ...options.map((o) => h("option", { value: o, selected: P().viewAs === o }, ROLE_LABELS[o])))),
+      P().viewAs !== real ? h("p", { class: "note" },
+        `You are seeing this poll as ${P().viewAs === "member" ? "a member" : "an owner"} sees it. Your role has not changed.`) : null);
+  }
+
+  async function switchView(as) {
+    if (busy) return;
+    viewAs = as === (P().viewOptions || [])[0] ? null : as;
+    const url = new URL(location.href);
+    if (viewAs) url.searchParams.set("as", viewAs);
+    else url.searchParams.delete("as");
+    history.replaceState(null, "", url);
+    try {
+      await reload();
+    } catch {
+      return;
+    }
+    account();
+    loadForm();
+    render();
+    renderManage();
   }
 
   function renderRounds() {
@@ -140,19 +191,19 @@ export function pollScreen(data) {
     const finalOn = r.finalizeOn ? `${fmt(r.finalizeOn.date, { weekday: "short", day: "numeric", month: "short" })} at ${r.finalizeOn.time}` : null;
     if (r.final) {
       fill(els.verdict,
-        h("h1", {}, h("span", { class: "lamp final", "aria-hidden": "true" }), "Decided: ", `${dayName(r.final.date)} `, timeNode(r.final.time)),
+        h("h1", {}, h("span", { class: "lamp final", "aria-hidden": "true" }), "Decided: ", dayName(r.final.date), r.final.time === ALL ? null : " ", at(r.final.time)),
         h("p", {}, `${fmt(r.final.date, { day: "numeric", month: "long" })}. ${r.final.by === "auto" ? "Decided automatically, as the leading slot." : "Decided by the poll's owner."}`),
         P().manage ? h("button", { type: "button", class: "btn quiet small", disabled: busy, onclick: () => manageAct({ action: "unfinalize", pollId, round: r.k }) }, "Undo the decision") : null);
       return;
     }
     const auto = finalOn ? h("p", { class: "auto" }, `The leading slot is decided automatically on ${finalOn}.`) : null;
     if (!t.top) {
-      fill(els.verdict, h("h1", {}, "No evening picked yet"),
-        h("p", {}, t.total ? `${t.total} ${t.total === 1 ? "person has" : "people have"} answered, and none of the days work so far.` : "Mark every evening you can make, then submit your answer."),
+      fill(els.verdict, h("h1", {}, `No ${evening()} picked yet`),
+        h("p", {}, t.total ? `${t.total} ${t.total === 1 ? "person has" : "people have"} answered, and none of the days work so far.` : `Mark every ${evening()} you can make, then submit your answer.`),
         auto);
       return;
     }
-    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => [`${dayName(day)} `, timeNode(time)]);
+    const names = t.leaders.slice(0, 3).map(({ day, t: time }) => (time === ALL ? [dayName(day)] : [`${dayName(day)} `, at(time)]));
     const more = t.leaders.length - names.length;
     const headline = names.flatMap((n, i) => (i ? [" or ", ...n] : n)).concat(more > 0 ? [` or ${more} more`] : []);
     const count = `${t.top} of ${t.total} ${t.total === 1 ? "person" : "people"}`;
@@ -180,11 +231,15 @@ export function pollScreen(data) {
             h("b", {}, fmt(day, { weekday: "short" })),
             h("span", {}, fmt(day, { day: "numeric", month: "short" })),
             day === today ? h("em", {}, "Today") : past ? h("em", {}, "Passed") : null),
-          h("div", { class: "picks", role: "group", "aria-label": `Start times on ${fmt(day, { weekday: "long", day: "numeric", month: "long" })}` },
-            ...PRESETS.map((time) => h("button", { type: "button", class: "chip", "aria-pressed": String(pick[time]), disabled: off, onclick: toggle(time) }, time)),
-            h("div", { class: "other" },
-              h("button", { type: "button", class: "chip", "aria-pressed": String(pick.other), disabled: off, onclick: toggle("other") }, pick.other ? "Other, at" : "Other time"),
-              pick.other && clock(pick.otherTime, (t) => { pick.otherTime = t; }, { disabled: off }))));
+          P().allDay
+            ? h("div", { class: "picks", role: "group", "aria-label": fmt(day, { weekday: "long", day: "numeric", month: "long" }) },
+                h("button", { type: "button", class: "chip", "aria-pressed": String(pick[ALL]), disabled: off, onclick: toggle(ALL),
+                  "aria-label": `I can make ${fmt(day, { weekday: "long" })}` }, "I can make it"))
+            : h("div", { class: "picks", role: "group", "aria-label": `Start times on ${fmt(day, { weekday: "long", day: "numeric", month: "long" })}` },
+                ...P().times.map((time) => h("button", { type: "button", class: "chip", "aria-pressed": String(pick[time]), disabled: off, onclick: toggle(time) }, time)),
+                h("div", { class: "other" },
+                  h("button", { type: "button", class: "chip", "aria-pressed": String(pick.other), disabled: off, onclick: toggle("other") }, pick.other ? "Other, at" : "Other time"),
+                  pick.other && clock(pick.otherTime, (t) => { pick.otherTime = t; }, { disabled: off }))));
       }),
       // After the last day: none of the days work. Ticking it clears the evenings picked.
       h("article", { class: "day away-card" + (away ? " on" : "") },
@@ -195,7 +250,7 @@ export function pollScreen(data) {
             type: "button", class: "chip away", "aria-pressed": String(away), disabled: locked,
             onclick: () => {
               away = !away;
-              if (away) for (const p of Object.values(draft)) Object.assign(p, { "19:00": false, "20:00": false, other: false });
+              if (away) for (const p of Object.values(draft)) for (const k of [...slotKeys(), "other"]) p[k] = false;
               renderWeek();
             },
           }, weekly() ? "Can't make this week" : "Can't make any of these"))));
@@ -215,18 +270,18 @@ export function pollScreen(data) {
             return h("li", { class: (lead ? "lead" : "") + (isFinal ? " final" : "") },
               h("span", { class: "n", "aria-label": people(row.who.length) }, String(row.who.length)),
               h("span", { class: "slot" },
-                `${fmt(row.day, { weekday: "long", day: "numeric", month: "short" })}, `, timeNode(row.t),
+                fmt(row.day, { weekday: "long", day: "numeric", month: "short" }), row.t === ALL ? null : ", ", at(row.t),
                 isFinal ? h("em", { class: "final-tag" }, "Final")
                   : lead ? h("em", {}, t.leaders.length > 1 ? "Tied for the lead" : "Leading") : null),
               h("span", { class: "who" }, row.who.join(", ")),
               // Owners can make a leading slot the final one.
               P().manage && lead && !fin ? h("button", {
                 type: "button", class: "btn small make-final", disabled: busy,
-                "aria-label": `Make ${fmt(row.day, { weekday: "long" })} ${row.t} final`,
+                "aria-label": `Make ${fmt(row.day, { weekday: "long" })}${row.t === ALL ? "" : ` ${row.t}`} final`,
                 onclick: () => manageAct({ action: "finalize", pollId, round: round().k, date: row.day, time: row.t }),
               }, "Make final") : null);
           }))
-        : h("p", {}, "Nobody has picked an evening yet."),
+        : h("p", {}, `Nobody has picked ${P().allDay ? "a day" : "an evening"} yet.`),
       awayNames.length ? h("p", { class: "away-list" }, h("b", {}, weekly() ? "Can't make this week: " : "Can't make it: "), awayNames.join(", ")) : null);
   }
 
@@ -234,7 +289,12 @@ export function pollScreen(data) {
     if (awayOf(r)) return [[weekly() ? "Can't make this week" : "Can't make it"]];
     const lines = [];
     for (const day of Object.keys(r.slots).sort()) {
-      for (const time of r.slots[day]) lines.push([`${fmt(day, { weekday: "short", day: "numeric", month: "short" })}, `, timeNode(time)]);
+      const label = fmt(day, { weekday: "short", day: "numeric", month: "short" });
+      if (P().allDay) {
+        if (r.slots[day].length) lines.push([label]);
+        continue;
+      }
+      for (const time of r.slots[day]) if (time !== ALL) lines.push([`${label}, `, at(time)]);
     }
     return lines;
   }
@@ -280,6 +340,7 @@ export function pollScreen(data) {
   function render() {
     const t = tally();
     renderTitle();
+    renderViewAs();
     renderRounds();
     renderVerdict(t);
     renderWeek();
@@ -302,6 +363,9 @@ export function pollScreen(data) {
     let fin = p.cadence
       ? (p.finalizeWeekly ? { ...p.finalizeWeekly } : null)
       : (p.finalizeAt ? { ...p.finalizeAt } : null);
+    const look = { allDay: p.allDay, times: [...p.times], color: p.color };
+    const timesBox = timesEditor(look);
+    const colorBox = colorPicker(look, { onChange: () => { $("screen").dataset.accent = look.color; } });
     const finBox = h("div", { class: "finalize" });
     const lastDay = round().dates[round().dates.length - 1];
     function drawFin() {
@@ -327,10 +391,13 @@ export function pollScreen(data) {
     const settings = h("form", { class: "panel", onsubmit: (e) => {
       e.preventDefault();
       manageAct({ action: "updatePoll", pollId, name: nameInput.value, notify: notifyBox.checked,
+        allDay: look.allDay, times: look.times, color: look.color,
         ...(p.cadence ? { finalizeWeekly: fin } : { finalizeAt: fin }) }, "Saved.");
     } },
       h("h3", {}, "Settings"),
       h("label", { class: "field" }, h("span", {}, "Name"), nameInput),
+      timesBox,
+      colorBox,
       h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in this poll"),
       h("p", { class: "hint" }, "A nudge after 3 days without answers, the decision, and reminders a day and 30 minutes before.",
         v.emailReady ? "" : " Email is off for the whole site at the moment, so nothing goes out yet."),
@@ -408,7 +475,7 @@ export function pollScreen(data) {
   // ---------- talking to the server ----------
   async function reload() {
     try {
-      v = await view({ view: "poll", id: pollId });
+      v = await view({ view: "poll", id: pollId, ...(viewAs ? { as: viewAs } : {}) });
     } catch (err) {
       if (signedOut(err)) location.reload();
       else if (err.status === 404) problem("Poll not found", "This poll no longer exists, or you are no longer in it.");
@@ -491,7 +558,7 @@ export function pollScreen(data) {
     }
     const slots = slotsFromDraft();
     if (!away && !Object.keys(slots).length) {
-      msg = { text: weekly() ? "Pick at least one evening, or choose “Can't make this week”." : "Pick at least one evening, or choose “Can't make any of these”.", bad: true };
+      msg = { text: `Pick at least one ${evening()}, or choose ${weekly() ? "“Can't make this week”" : "“Can't make any of these”"}.`, bad: true };
       return renderBar();
     }
     const whose = editingOther && editingId && round().responses[editingId] ? round().responses[editingId].name : "";

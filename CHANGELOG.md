@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.10.0 - 2026-12-08
+
+Minor: suggested start times per poll, all-day polls, a results colour, and "View as".
+
+### Added
+- Suggested start times per poll, set when creating it and under "Manage this poll": 1 to 8 times, on the hour or half hour, 24-hour (19:00 and 20:00 unless changed). "Other time" stays available next to them; only times outside the suggestions are highlighted.
+- "All day" instead of start times: people pick whole days only. Switching keeps the suggested times for later, and answers given with times count as that day. A whole day can be made final; its reminder goes out at 09:00 the day before, with no "starting soon".
+- A results colour per poll, chosen by the owner: red (default), orange, yellow, green, teal, blue, purple or pink.
+- "View as" on a poll's page: admins can see it as Admin, Owner or Member, owners as Owner or Member. Only the view changes, never the role; the choice stays in the address (`?as=member`) across reloads.
+
+### Changed
+- The link at the top left says "Home", and tab titles show only the page or poll name, without "Recording night".
+
 ## v0.9.0 - 2026-12-08
 
 Minor: access lists, an email switch, and longer sign-ins.

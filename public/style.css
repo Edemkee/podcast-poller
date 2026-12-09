@@ -99,7 +99,7 @@ main { flex: 1; padding-bottom: 28px; }
   width: 0.36em; height: 0.36em;
   margin-right: 0.22em;
   border-radius: 50%;
-  background: var(--signal);
+  background: var(--lead);
   vertical-align: 0.14em;
 }
 .verdict p { margin: 10px 0 0; color: var(--muted); max-width: 60ch; }
@@ -267,13 +267,13 @@ mark.custom-time {
   margin-left: 8px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: var(--signal);
-  color: var(--signal-ink);
+  background: var(--lead);
+  color: var(--lead-ink);
   white-space: nowrap;
 }
 .results .who { grid-column: 2; color: var(--muted); font-size: 0.92rem; overflow-wrap: anywhere; }
-.results li.lead { background: var(--signal-soft); box-shadow: inset 0 0 0 2px var(--signal); }
-.results li.lead .n { background: var(--signal); color: var(--signal-ink); font-size: 1.4rem; }
+.results li.lead { background: var(--lead-soft); box-shadow: inset 0 0 0 2px var(--lead); }
+.results li.lead .n { background: var(--lead); color: var(--lead-ink); font-size: 1.4rem; }
 .results li.lead .who { color: var(--ink); }
 
 .people > ul { display: grid; gap: 6px; }
@@ -421,3 +421,44 @@ main > .human-box, .human-box { padding: 0; }
 .allow { display: grid; gap: 8px; margin-top: 12px; }
 .allow textarea { width: 100%; }
 .allow .field { margin-bottom: 0; }
+
+/* v0.10: the leading result's colour, chosen per poll (data-accent on the screen, or on a
+   colour swatch's dot). Red is the default; errors keep --signal whatever the colour. */
+:root, [data-accent="red"] { --lead: #d7263d; --lead-ink: #ffffff; --lead-soft: #fbe4e7; }
+[data-accent="orange"] { --lead: #c25100; --lead-ink: #ffffff; --lead-soft: #fde9d9; }
+[data-accent="yellow"] { --lead: #e0a800; --lead-ink: #1d1500; --lead-soft: #fff3c4; }
+[data-accent="green"]  { --lead: #1f8a4c; --lead-ink: #ffffff; --lead-soft: #ddf3e5; }
+[data-accent="teal"]   { --lead: #0e7c7b; --lead-ink: #ffffff; --lead-soft: #d6f1f1; }
+[data-accent="blue"]   { --lead: #2563eb; --lead-ink: #ffffff; --lead-soft: #dde8fd; }
+[data-accent="purple"] { --lead: #7c3aed; --lead-ink: #ffffff; --lead-soft: #ece3fd; }
+[data-accent="pink"]   { --lead: #c2276f; --lead-ink: #ffffff; --lead-soft: #fbe0ee; }
+@media (prefers-color-scheme: dark) {
+  :root, [data-accent="red"] { --lead: #ff5a6e; --lead-ink: #2a0810; --lead-soft: #3c1d2b; }
+  [data-accent="orange"] { --lead: #ff9a4d; --lead-ink: #2a1200; --lead-soft: #3d2a1c; }
+  [data-accent="yellow"] { --lead: #f5c84c; --lead-ink: #1d1500; --lead-soft: #3a331a; }
+  [data-accent="green"]  { --lead: #4ade80; --lead-ink: #04210f; --lead-soft: #17352a; }
+  [data-accent="teal"]   { --lead: #2dd4bf; --lead-ink: #032020; --lead-soft: #143434; }
+  [data-accent="blue"]   { --lead: #6ea8ff; --lead-ink: #061430; --lead-soft: #1b2b4d; }
+  [data-accent="purple"] { --lead: #b58cff; --lead-ink: #1a0b33; --lead-soft: #2c2147; }
+  [data-accent="pink"]   { --lead: #ff7ab8; --lead-ink: #2a0618; --lead-soft: #3d1d33; }
+}
+.swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.swatch { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px; border-radius: 999px;
+  border: 1.5px solid var(--line); background: none; color: inherit; font: inherit; cursor: pointer; }
+.swatch[aria-checked="true"] { border-color: var(--ink); font-weight: 700; }
+.swatch .dot { width: 16px; height: 16px; border-radius: 50%; background: var(--lead); }
+
+/* the poll's time slots */
+.slot-mode { margin: 4px 0 8px; }
+.slot-mode [role="radio"] { font: inherit; }
+.slot-mode [aria-checked="true"] { background: var(--ink); color: var(--paper); }
+.time-tags { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; padding: 0; }
+.time-tags li { display: inline-flex; align-items: center; gap: 4px; padding: 4px 4px 4px 12px; border-radius: 999px;
+  background: var(--pick); color: var(--pick-ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+.time-tags .remove { border: 0; background: none; color: inherit; font-size: 1.1rem; line-height: 1; width: 28px; height: 28px; border-radius: 50%; cursor: pointer; }
+.time-tags .remove:disabled { opacity: 0.4; cursor: default; }
+
+/* "View as" */
+.view-as { margin: 0 0 12px; }
+.view-as .inline { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; }
+.view-as .note { margin: 6px 0 0; }

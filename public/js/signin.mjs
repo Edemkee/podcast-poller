@@ -8,6 +8,7 @@ import { createHuman } from "./human.mjs";
 const time = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 export async function signInScreen({ signin, invite }) {
+  document.title = "Sign in";
   let info = signin || null;
   let inv = null;
   let inviteProblem = "";

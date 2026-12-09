@@ -14,7 +14,7 @@ export function adminScreen(data) {
   let v = data;
   showAccount(v.me, { back: true });
   hideHuman();
-  document.title = "Admin · Recording night";
+  document.title = "Admin";
   let busy = false;
   let msg = { text: "", bad: false };
   let template = "invite";

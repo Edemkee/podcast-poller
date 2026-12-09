@@ -5,6 +5,7 @@ import { showAccount, hideHuman } from "./chrome.mjs";
 const roleLabel = { owner: "Owner", member: "Member", admin: "Admin" };
 
 export function homeScreen(data) {
+  document.title = "Your polls";
   const { me, polls } = data;
   showAccount(me);
   hideHuman();

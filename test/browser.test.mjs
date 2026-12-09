@@ -200,6 +200,7 @@ try {
       await page.goto(url);
       await page.getByRole("heading", { name: "Sign in" }).waitFor();
       assert.equal(await page.locator("footer > span").innerText(), `Version ${VERSION}`);
+      assert.equal(await page.title(), "Sign in");
       assert.match(await page.locator(".privacy").innerText(), /Only your Google name and email address are used/);
       let res = await api(page);
       assert.equal(res.status, 401);
@@ -217,6 +218,8 @@ try {
       assert.ok(days > 9.9 && days <= 10, `kept for 10 days (${days.toFixed(2)})`);
       assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), "{}");
       await page.getByRole("heading", { name: "Your polls" }).waitFor();
+      assert.equal(await page.title(), "Your polls");
+      assert.equal(await page.locator("a.brand").innerText(), "Home", "the home link says Home");
       const card = page.locator(".poll-card", { hasText: "Recording night" });
       assert.match(await card.innerText(), /\/p\/edem\/recording-night-\w+/, "the migrated poll, under its creator's name");
       assert.match(await card.innerText(), /Every week · Owner/);
@@ -227,6 +230,7 @@ try {
       await card.click();
       await page.locator("#answer").waitFor();
       assert.match(page.url(), /\/p\/edem\/recording-night-\w+$/);
+      assert.equal(await page.title(), "Recording night", "the tab shows the poll's name only");
       assert.ok(await page.locator("#back").isVisible(), "a way back to the list");
       assert.equal(await page.locator(".day:not(.away-card)").count(), 7);
       const cards = await page.locator(".day").evaluateAll((els) => els.map((e) => e.innerText.split("\n")[0]));
@@ -472,6 +476,118 @@ try {
       await page.getByText("Could not confirm you are human.").waitFor();
       assert.equal((await api(page)).status, 401);
       ok("[desktop] a failed human check at sign-in opens nothing and says why");
+    } finally {
+      await context.close();
+      child.kill();
+    }
+  }
+
+  // ---------- start times, all-day polls, the results colour, viewing as a member ----------
+  {
+    const { child, url } = await startServer(port++, "look");
+    const context = await newContext({ viewport: { width: 1280, height: 900 } });
+    const page = await context.newPage();
+    page.on("dialog", (d) => d.accept());
+    try {
+      await signIn(page, url, ADMIN_ID, "Edem");
+      await page.goto(url + "/new");
+      await page.locator("#pollNameInput").fill("Picnic");
+      await page.locator('.cal-day[data-date="2026-11-13"]').click();
+      await page.locator('.cal-day[data-date="2026-11-14"]').click();
+      const tags = () => page.locator(".time-tags li").evaluateAll((els) => els.map((e) => e.firstChild.textContent));
+      assert.deepEqual(await tags(), ["19:00", "20:00"], "19:00 and 20:00 unless changed");
+      const halfHours = await page.getByLabel("Start time to add").locator("option").allInnerTexts();
+      assert.ok(halfHours.every((t) => /^([01]\d|2[0-3]):(00|30)$/.test(t)) && halfHours.length === 46, "24-hour, on the hour or half hour");
+      await page.getByLabel("Start time to add").selectOption("10:30");
+      await page.getByRole("button", { name: "Add time" }).click();
+      await page.getByRole("button", { name: "Remove 19:00" }).click();
+      assert.deepEqual(await tags(), ["10:30", "20:00"]);
+      for (const t of ["11:00", "12:00", "13:00", "14:00", "15:00", "16:00"]) {
+        await page.getByLabel("Start time to add").selectOption(t);
+        await page.getByRole("button", { name: "Add time" }).click();
+      }
+      assert.equal((await tags()).length, 8);
+      assert.ok(await page.getByRole("button", { name: "Add time" }).isDisabled(), "8 at most");
+      for (const t of ["11:00", "12:00", "13:00", "14:00", "15:00", "16:00"]) await page.getByRole("button", { name: `Remove ${t}` }).click();
+      await page.getByRole("button", { name: "Remove 10:30" }).click();
+      assert.ok(await page.getByRole("button", { name: "Remove 20:00" }).isDisabled(), "at least one stays");
+      await page.getByLabel("Start time to add").selectOption("10:30");
+      await page.getByRole("button", { name: "Add time" }).click();
+      await page.getByRole("radio", { name: "Green" }).click();
+      await shot(page, "look-1-create");
+      await page.getByRole("button", { name: "Create poll" }).click();
+      await page.waitForURL(/\/p\/edem\/picnic-\w+$/);
+      await page.locator("#answer").waitFor();
+      assert.equal(await page.title(), "Picnic");
+      const chips = await page.locator(".day").nth(0).locator(".chip").allInnerTexts();
+      assert.deepEqual(chips, ["10:30", "20:00", "Other time"], "the poll's own times, then “Other time”");
+      ok("[desktop] creating a poll with its own start times (24-hour, half hours, 1–8) and a colour");
+
+      // An answer at one of its times and one at another time: only the other one is highlighted.
+      await page.locator(".day").nth(0).getByRole("button", { name: "10:30" }).click();
+      await page.locator(".day").nth(1).getByRole("button", { name: "Other time" }).click();
+      await page.locator(".day").nth(1).getByLabel("Hour").selectOption("19");
+      await page.locator("#submit").click();
+      await page.getByText("Submitted as Edem. Your answer is saved.").waitFor();
+      assert.deepEqual(await page.locator("#results mark.custom-time").allInnerTexts(), ["19:00"], "19:00 is not one of this poll's times");
+      // Waits for the leading result's outline to have this colour.
+      const leadColor = (rgb) => page.waitForFunction((want) => {
+        const el = document.querySelector("#results li.lead");
+        return el && getComputedStyle(el).boxShadow.includes(want);
+      }, rgb, { timeout: 5000 });
+      await leadColor("rgb(31, 138, 76)"); // green
+      await page.getByRole("radio", { name: "Purple" }).click();
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByText("Saved.").waitFor();
+      await leadColor("rgb(124, 58, 237)"); // purple, after the owner changes it
+      assert.equal(await page.locator("#screen").getAttribute("data-accent"), "purple");
+      await shot(page, "look-2-poll");
+      ok("[desktop] only times outside the poll's suggestions are highlighted; the owner switches the results colour");
+
+      // View as a member, then as the owner, then back.
+      assert.deepEqual(await page.locator("#viewAsSelect option").allInnerTexts(), ["Admin", "Owner", "Member"]);
+      await page.locator("#viewAsSelect").selectOption("member");
+      await page.getByText("You are seeing this poll as a member sees it. Your role has not changed.").waitFor();
+      assert.equal(await page.locator("#manage").innerText(), "", "no owner tools");
+      assert.equal(await page.getByRole("button", { name: /final$/ }).count(), 0, "no “Make final”");
+      assert.equal(await page.locator("#adminLink").isVisible(), false, "no Admin link");
+      assert.match(page.url(), /\?as=member$/);
+      await shot(page, "look-3-member");
+      await page.reload();
+      await page.getByText("You are seeing this poll as a member sees it.").waitFor();
+      await page.locator("#viewAsSelect").selectOption("owner");
+      await page.getByRole("heading", { name: "Manage this poll" }).waitFor();
+      assert.equal(await page.locator("#adminLink").isVisible(), false);
+      await page.locator("#viewAsSelect").selectOption("admin");
+      await page.locator("#adminLink").waitFor();
+      assert.doesNotMatch(page.url(), /as=/);
+      ok("[desktop] “View as”: Admin, Owner or Member changes only what is shown, and survives a reload");
+
+      // Days only.
+      await page.getByRole("radio", { name: "All day" }).click();
+      assert.equal(await page.locator(".time-tags").count(), 0);
+      await page.getByRole("button", { name: "Save settings" }).click();
+      await page.getByText("Saved.").waitFor();
+      assert.deepEqual(await page.locator(".day").nth(0).locator(".chip").allInnerTexts(), ["I can make it"], "days only: no times, no “Other time”");
+      assert.equal(await page.locator(".day").nth(0).getByRole("button", { name: "I can make Friday" }).getAttribute("aria-pressed"), "true", "the earlier answer counts as the day");
+      await page.locator("#submit").click(); // Change my answer
+      await page.locator(".day").nth(0).getByRole("button", { name: "I can make Friday" }).click();
+      await page.locator("#submit").click();
+      await page.getByText("Submitted as Edem. Your answer is saved.").waitFor();
+      assert.match(await page.locator("#verdict h1").innerText(), /^Saturday$/);
+      assert.deepEqual(await page.locator(".people .what li").allInnerTexts(), ["Sat 14 Nov"]);
+      await page.getByRole("button", { name: "Make Saturday final" }).click();
+      await page.locator("#verdict").getByText("Decided:").waitFor();
+      assert.match(await page.locator("#verdict h1").innerText(), /Decided: Saturday$/);
+      await shot(page, "look-4-allday");
+      await page.getByRole("radio", { name: "Suggested start times" }).click();
+      const tagsNow = await page.locator(".time-tags li").evaluateAll((els) => els.map((e) => e.firstChild.textContent));
+      assert.deepEqual(tagsNow, ["10:30", "20:00"], "switching back offers the same times");
+      ok("[desktop] “All day”: days only, earlier answers count as the day, a whole day can be made final");
+    } catch (err) {
+      await page.screenshot({ path: join(tmpdir(), "poll-browser-look.png"), fullPage: true }).catch(() => {});
+      console.error("[look] failed; screenshot:", join(tmpdir(), "poll-browser-look.png"));
+      throw err;
     } finally {
       await context.close();
       child.kill();

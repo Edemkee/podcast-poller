@@ -6,6 +6,13 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-08 (v0.10.0)
+
+- **Each poll has its own suggested start times or is all-day.** `times`: 1–8 times on the hour or half hour (`isHalfHour`), default `["19:00", "20:00"]`; "Other time" stays beside them. `allDay: true` asks for days only: an answer is `{ "<date>": ["day"] }` (`ALL_DAY`), counted once per day; answers given with times count as that day, and the times are kept for switching back. A whole day's reminder goes at 09:00 the day before, with no "starting soon". The custom-time highlight now means "not one of this poll's suggested times". Reason: owner request.
+- **The results colour is per poll** (`color`, one of `COLORS`, default red), shown through `--lead`, `--lead-ink` and `--lead-soft` (`data-accent` on `#screen`). Errors keep `--signal`, so they stay red whatever the colour. Reason: owner request.
+- **"View as" changes only what the page shows.** GET `?view=poll&as=owner|member` returns the poll as that role sees it (`viewAs`, `viewOptions`): admins may pick admin, owner or member, owners owner or member, nobody anything higher. Actions are still judged by the real role. The page keeps the choice in its address. Reason: owner request ("the role doesn't change, just the view").
+- **No "Recording night" in the chrome:** the top-left link says "Home", and tab titles are the page or poll name. The email sender's default name (`MAIL_FROM`) is unchanged. Reason: owner request.
+
 ## 2026-12-08 (v0.9.0)
 
 - **Access lists decide who gets in.** Each poll has `access: { "<email>": "owner" | "member" }`. Signing in needs Google, the human check, and the verified address on some poll's list (admins always may); nothing is stored about a refused account. At sign-in, memberships are made to match the lists (`syncAccess` in `src/model.mjs`; an admin's own memberships are added to the lists instead). Every request re-checks: someone on no list any more gets 401 and a cleared cookie. Adding, removing, invites, `setRole` and `deleteUser` keep `members` and `access` in step. Reason: owner request ("a whitelist of email addresses that can access the various polls").
@@ -40,7 +47,7 @@ Newest decisions first. Each entry: date, decision, reason.
 - **The human check has explicit states in the page** (`human.state`, since v0.8.0 in `public/js/human.mjs`: off, loading, ready, interactive, failed, used). While Cloudflare's box is up or has just failed, Submit and "Create poll" are disabled and `#humanNote` (just above the widget) says what to do. A failure shows the box again (up to 3 times, then "reload"). A click made while waiting goes through as soon as the box is ticked. After a request the token is "used", and a new check starts only when the screen needs one (an open form, a Create button, or a Remove click), never right after a successful submit. If the widget never loads, the page gives up after 20 seconds (`HUMAN_WAIT_MS`; tests shorten it with `window.__humanWaitMs`) and keeps the answer. Reason: a user submitted and saw nothing while the check waited unnoticed; owner request.
 - **Human-check journeys are tested with a stand-in widget** (`fakeWidget` in `test/browser.test.mjs`, `window.__humanPlan` = pass, interactive or fail per check), also in CI, because Cloudflare's real test keys cannot show a box or fail on cue. The main walkthrough still uses the real test keys in CI. Reason: owner asked for tests of these journeys.
 - **"Can't make this week" is an answer of its own** (`away: true`, no slots) on a card right after Sunday. An answer needs at least one evening or away, never both (the server refuses the rest). Older answers with no evenings show as "Can't make this week". The desktop grid has 8 columns (7 days and this card). Reason: owner request.
-- **Start times other than 19:00 and 20:00 are highlighted** (`mark.custom-time`, amber, `--custom`) in the headline, the results and the answers. Reason: owner request.
+- (Since v0.10.0: times outside the poll's own suggested times.) **Start times other than 19:00 and 20:00 are highlighted** (`mark.custom-time`, amber, `--custom`) in the headline, the results and the answers. Reason: owner request.
 
 ## 2026-11-23
 
@@ -74,7 +81,7 @@ Newest decisions first. Each entry: date, decision, reason.
 - **Form controls must be readable in dark mode;** the time lists use near-white text on the dark blue surface. Reason: they were unreadable in 0.1.
 - **The version number is shown in the page footer.** Reason: lets the owner see which version Netlify is serving.
 - **The free-choice time uses 24-hour hour and minute lists,** not the browser's time field. Reason: the browser field shows AM/PM on some devices.
-- **One poll per week, Monday to Sunday,** created for "this week" or "next week" with real dates. Each day offers 19:00, 20:00 and a free-choice time; several can be ticked. Days already past are shown but cannot be picked. Reason: owner brief.
+- **One poll per week, Monday to Sunday,** created for "this week" or "next week" with real dates. Each day offers 19:00, 20:00 (since v0.10.0 the poll's own suggested times) and a free-choice time; several can be ticked. Days already past are shown but cannot be picked. Reason: owner brief.
 - **Weeks and "today" are judged in Europe/Budapest time;** `POLL_TZ` overrides it. Reason: the owner's time zone.
 - (Replaced on 2026-12-04 by Google sign-in.) **No logins.** A typed name and "which answer is mine" are kept in the browser (`localStorage`). Submitting locks the answer; "Change my answer" reopens it. Anyone can edit or remove anyone's answer for now. Reason: owner brief.
 - (Replaced on 2026-12-04: one answer per Google account.) **Two answers cannot share a name;** submitting under an existing name updates that answer. Reason: a cleared browser cache should not create duplicates.
