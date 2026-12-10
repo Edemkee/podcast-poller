@@ -5,7 +5,7 @@ import { runNotifications, STALE_DAYS } from "../src/notify.mjs";
 import { turnstileVerifier } from "../src/turnstile.mjs";
 import { googleVerifier } from "../src/google.mjs";
 import { mailgunMailer, sendEach } from "../src/mailer.mjs";
-import { accountKey, readSession, sessionCookie, COOKIE, SESSION_DAYS } from "../src/session.mjs";
+import { accountKey, readSession, sessionCookie, shouldRenew, COOKIE, SESSION_DAYS } from "../src/session.mjs";
 import { zonedToUtc, daysBetween, isDate, weekdayOf } from "../src/time.mjs";
 import { currentRound, roundDates, slugify } from "../src/model.mjs";
 import { TEMPLATE_NAMES, templates } from "../src/emails.mjs";
@@ -125,7 +125,7 @@ let r;
   r = await post(s, t0, { action: "signin", credential: `google:${ADMIN}:Edem:Edem@Example.COM`, human: HUMAN });
   assert.equal(r.status, 200, "admins always may");
   assert.match(r.setCookie, /HttpOnly/); assert.match(r.setCookie, /SameSite=Strict/); assert.match(r.setCookie, /Secure/);
-  assert.match(r.setCookie, new RegExp(`Max-Age=${10 * 86400}(;|$)`), "kept by the browser for 10 days");
+  assert.match(r.setCookie, new RegExp(`Max-Age=${90 * 86400}(;|$)`), "kept by the browser for 90 days");
   const u = s.peek().users[ADMIN_KEY];
   assert.deepEqual(Object.keys(u).sort(), ["createdAt", "email", "id", "lastSeen", "name"]);
   assert.equal(u.email, "edem@example.com");
@@ -135,7 +135,7 @@ let r;
   assert.equal(r.status, 200);
   assert.deepEqual(r.json.polls, []);
   assert.equal(r.json.me.canCreate, true);
-  r = await post(s, boss, { action: "createPoll", name: "Club", cadence: 1, dates: ["2026-12-09"] }); // weekly, so it outlives the 10 days
+  r = await post(s, boss, { action: "createPoll", name: "Club", cadence: 1, dates: ["2026-12-09"] }); // weekly, so it outlives the 90-day sessions
   const club = r.json.pollId;
   assert.deepEqual(s.peek().polls[club].access, { "edem@example.com": "owner" }, "the creator's address is on the list");
   r = await allow(s, boss, club, "Ana@Example.com, ben@example.com\nnot an email");
@@ -149,11 +149,21 @@ let r;
   r = await get(s, ana);
   assert.deepEqual(r.json.polls.map((x) => [x.name, x.role]), [["Club", "member"]]);
   assert.equal(r.json.me.canCreate, false);
-  // A ten-day session: still valid on day 9, refused on day 10.
-  r = await get(s, { ...ana, now: new Date(Date.parse(T0) + 9 * 864e5) });
-  assert.equal(r.status, 200);
-  r = await get(s, { ...ana, now: new Date(Date.parse(T0) + 10 * 864e5) });
-  assert.equal(r.status, 401, "after 10 days: sign in with Google again");
+  // A rolling 90-day session: a visit more than a day after the cookie was issued gets a fresh
+  // one, so someone who comes back at least every 90 days stays signed in.
+  const day = (n) => new Date(Date.parse(T0) + n * 864e5);
+  r = await get(s, { ...ana, now: day(0.5) });
+  assert.equal(r.setCookie, undefined, "not renewed within a day");
+  r = await get(s, { ...ana, now: day(89) });
+  assert.equal(r.status, 200, "still signed in on day 89");
+  assert.match(r.setCookie, new RegExp(`Max-Age=${90 * 86400}(;|$)`), "renewed for another 90 days");
+  const renewed = { ...ana, cookie: cookieOf(r.setCookie) };
+  r = await get(s, { ...ana, now: day(90) });
+  assert.equal(r.status, 401, "the old cookie ends after 90 days");
+  r = await get(s, { ...renewed, now: day(178) });
+  assert.equal(r.status, 200, "the renewed one lasts 90 days from the visit");
+  r = await get(s, { ...renewed, now: day(179) });
+  assert.equal(r.status, 401, "90 days without a visit: sign in with Google again");
   // Taken off the list: out of the poll at once, and signed out at the next request.
   r = await post(s, ana, { action: "vote", pollId: club, round: 0, human: HUMAN, slots: { "2026-12-09": ["20:00"] } });
   assert.equal(r.status, 200);
@@ -702,8 +712,11 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
 {
   const ctx = { secret: SECRET, nowMs: 1_000_000 };
   const cookie = cookieOf(sessionCookie({ key: "k", name: "Ana" }, ctx));
-  assert.deepEqual(readSession(cookie, ctx), { key: "k", name: "Ana" });
-  assert.deepEqual(readSession(`other=1; ${cookie}; x=y`, ctx), { key: "k", name: "Ana" });
+  const fresh = { key: "k", name: "Ana", expires: ctx.nowMs + SESSION_DAYS * 864e5 };
+  assert.deepEqual(readSession(cookie, ctx), fresh);
+  assert.deepEqual(readSession(`other=1; ${cookie}; x=y`, ctx), fresh);
+  assert.equal(shouldRenew(fresh, ctx.nowMs + 0.9 * 864e5), false, "not within a day");
+  assert.equal(shouldRenew(fresh, ctx.nowMs + 1.1 * 864e5), true, "after a day");
   // (Not the last character: in base64 it can hold only padding bits.)
   const flip = (str, i) => str.slice(0, i) + (str[i] === "A" ? "B" : "A") + str.slice(i + 1);
   assert.equal(readSession(flip(cookie, cookie.length - 5), ctx), null, "tampered signature");
@@ -711,7 +724,7 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   assert.equal(readSession(cookie, { ...ctx, nowMs: ctx.nowMs + SESSION_DAYS * 864e5 }), null, "expired");
   assert.equal(readSession(cookie, { ...ctx, secret: "other" }), null, "another secret");
   assert.notEqual(accountKey("same", "secret-a"), accountKey("same", "secret-b"));
-  ok("session cookies: signed, expiring, found among other cookies; account keys depend on the secret");
+  ok("session cookies: signed, expiring, renewed after a day, found among other cookies; account keys depend on the secret");
 }
 {
   const calls = [];
