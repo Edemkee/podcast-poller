@@ -8,7 +8,7 @@
 // Anyone who owns a poll (and every admin) may create polls. Who may sign in at all is set by
 // each poll's access list of email addresses (see src/model.mjs); admins always may.
 import { createHash, randomBytes } from "node:crypto";
-import { accountKey, clearedCookie, readSession, sessionCookie } from "./session.mjs";
+import { accountKey, clearedCookie, readSession, sessionCookie, shouldRenew } from "./session.mjs";
 import {
   ALL_DAY, COLORS, DEFAULT_TIMES, MAX_TIMES, isAllDay, isHalfHour, pollColor, pollTimes,
   EMAIL, INVITE_MINUTES, MAX_ACCESS, MAX_USERS, Refusal, allowedAnywhere, dropMember, normEmail, syncAccess, userByEmail, canManage, canSee, checkDates, currentRound, ensureRound, expiresOn,
@@ -663,6 +663,8 @@ export async function handle(store, method, body, opts = {}) {
           // Taken off every list since signing in.
           return { status: 401, json: { error: "Your address is no longer on the list for any poll.", signin }, setCookie: clearedCookie() };
         }
+        // A rolling session: at most once a day, a visit gets a fresh 90-day cookie.
+        if (shouldRenew(me, nowMs)) setCookie = sessionCookie({ key: me.key, name: data.users[me.key].name }, { secret: opts.sessionSecret, nowMs });
         const ctx = { ...ctxBase, me, admin };
         if (method === "GET") {
           if (query.view === "admin") {

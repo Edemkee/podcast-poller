@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.13.0 - 2026-12-10
+
+Minor: people stay signed in.
+
+### Changed
+- Signing in now rolls: the sign-in lasts 90 days, and a visit more than a day after it was issued renews it for another 90. Anyone who comes back at least once every 90 days stays signed in on that browser until they sign out. Before, it ended exactly 10 days after signing in. The access lists are still checked on every request, so someone taken off them is still signed out at once.
+
 ## v0.12.0 - 2026-12-09
 
 Minor: the today page also answers from a clear leading day; today's card fixed; the new address in the docs.

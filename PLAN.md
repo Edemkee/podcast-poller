@@ -44,3 +44,4 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 38 | A "today" page per poll: question, date, green yes / red no (Hungarian or English), owner-configured | done | v0.11.0; owner request 2026-12-09 |
 | 39 | Fix: the current day's card stretched by the today page's styles | done | v0.12.0; owner report 2026-12-09 |
 | 40 | Today page: yes from a clear leading day too; "Yes*" with a note when its time is open | done | v0.12.0; owner request 2026-12-09 |
+| 41 | Rolling 90-day sign-ins, so regular users are not asked to sign in again | done | v0.13.0; owner request 2026-12-10 |

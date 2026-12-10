@@ -73,9 +73,9 @@ change, not a code change.
   admin). On the poll's page, owners paste addresses under People > "Add email
   addresses" (several at once, separated by commas, spaces or new lines), as
   member or owner, and remove them again. Someone taken off every list is
-  signed out at their next click. Signing in lasts 10 days on that browser; after
-  that, or after "Sign out", the Google button checks the address against the
-  lists again.
+  signed out at their next click. Signing in lasts as long as someone visits at
+  least once every 90 days on that browser; after 90 days away, or after "Sign
+  out", the Google button checks the address against the lists again.
 - **Your polls**: after signing in you see the polls you are in, with an
   Active/Past switch and a filter by name or address. If you are in just one
   poll and cannot create polls, it opens straight away. A poll's address (`/p/<name>-<id>`)

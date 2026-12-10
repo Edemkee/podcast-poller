@@ -6,6 +6,10 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-10 (v0.13.0)
+
+- **Sessions roll: 90 days, renewed on a visit at most once a day** (`SESSION_DAYS` 90, `RENEW_AFTER_DAYS` 1, `shouldRenew` in `src/session.mjs`; the renewed cookie is sent with any signed-in response). Nothing more is stored on the server. Deploys never sign anyone out; only a new `SESSION_SECRET`, "Sign out", a new site address (cookies belong to one address), a deleted user or being off every list does. Reason: owner request; people were annoyed at signing in again after the fixed 10 days, and after the address change.
+
 ## 2026-12-09 (v0.12.0)
 
 - **The today page also answers from a clear leading day** (`todayView` in `src/poll-core.mjs`). Yes when today is a round's decided day, or when the round is undecided and every leading slot (`tally` leaders) is today. Several leading times that day give `timeOpen`: "Yes*" in yellow (green for yes, red for no) plus a note linking to the poll, to prompt a conversation about the time. `times` (the decided time, or the leading times; none for a whole day) are shown after the date. A lead shared with another day is no. Replaces "never from a mere lead" (v0.11.0). Reason: owner request.
@@ -38,7 +42,7 @@ Newest decisions first. Each entry: date, decision, reason.
 - **Access lists decide who gets in.** Each poll has `access: { "<email>": "owner" | "member" }`. Signing in needs Google, the human check, and the verified address on some poll's list (admins always may); nothing is stored about a refused account. At sign-in, memberships are made to match the lists (`syncAccess` in `src/model.mjs`; an admin's own memberships are added to the lists instead). Every request re-checks: someone on no list any more gets 401 and a cleared cookie. Adding, removing, invites, `setRole` and `deleteUser` keep `members` and `access` in step. Reason: owner request ("a whitelist of email addresses that can access the various polls").
 - **Addresses never go into the repository.** The repo is public, so the people's addresses are added on the live site (People > "Add email addresses"), not seeded from code, tests or settings. Tests use `@example.com`. Reason: privacy; the owner's three addresses for "Recording night" are typed in by the owner.
 - **Email is off until an admin switches it on** (`data.settings.email`, Admin page). While off: no invites (403), no messages, nothing from the job, and due reminders are marked done so switching on sends no backlog; automatic decisions still happen; test emails to the admin still work. Reason: owner request ("disable the email sending functionality for now, to be controlled by the owner").
-- **Sessions last 10 days** (`SESSION_DAYS`): the cookie has `Max-Age`, so it survives closing the browser. After that, or "Sign out", the Google button signs in again and the lists are checked again. Reason: owner request.
+- (Since v0.13.0: 90 days, rolling.) **Sessions last 10 days** (`SESSION_DAYS`): the cookie has `Max-Age`, so it survives closing the browser. After that, or "Sign out", the Google button signs in again and the lists are checked again. Reason: owner request.
 - **A new site with no admin** tells the first person signing in their account key, so `ADMIN_KEYS` can be set. Reason: without it, nobody could sign in to find their key.
 
 ## 2026-12-04 (v0.8.0)

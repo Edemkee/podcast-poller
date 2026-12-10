@@ -72,7 +72,7 @@ flowchart LR
 - **Email job rules** (`src/notify.mjs`): with the site's email switch on, for each poll's current and next round, the automatic decision, the 3-day nudge, "Decided", 24 hours and 30 minutes before. Marks each email as sent and saves, then sends, so a retry never sends twice.
 - **Email** (`src/mailer.mjs`: Mailgun's messages API, US or EU, Basic auth, 10-second timeout; `src/emails.mjs`: the templates, text and escaped HTML).
 - **Google sign-in** (`src/google.mjs`): RS256 signature against Google's keys (cached an hour), issuer, audience, expiry; returns the ID, the name and the email if verified.
-- **Sessions** (`src/session.mjs`): account key = HMAC(Google ID, `SESSION_SECRET`); cookie `{ key, name, expiry }` signed with HMAC(`SESSION_SECRET`, "session|v2"); HttpOnly, Secure, SameSite=Strict; Max-Age 10 days.
+- **Sessions** (`src/session.mjs`): account key = HMAC(Google ID, `SESSION_SECRET`); cookie `{ key, name, expiry }` signed with HMAC(`SESSION_SECRET`, "session|v2"); HttpOnly, Secure, SameSite=Strict; Max-Age 90 days, renewed with any signed-in response more than a day after it was issued.
 - **Human check** (`src/turnstile.mjs`): Cloudflare siteverify; fails closed.
 - **Local server** (`dev-server.mjs`): serves `public/` (index.html for page addresses) and `/api/poll` with a file store. `FAKE_NOW`, `DATA_FILE`, `GOOGLE_JWKS_URL`, `TURNSTILE_VERIFY_URL`, `MAILGUN_API_BASE` and `DEV_TICK` serve the tests.
 
@@ -127,6 +127,7 @@ Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first roun
 - v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.
 - v0.9.0: access lists per poll gate sign-in and every request; `settings.email` switch; 10-day sessions.
 - v0.10.0: per-poll `times`, `allDay` and `color`; `public/js/look.mjs`; "View as" (`as`).
+- v0.13.0: rolling 90-day sessions (`shouldRenew`).
 - v0.12.0: the today page also answers from a clear leading day (`timeOpen`); today page classes renamed `today-*`.
 - v0.11.0: the today page (`todayPage`, `view=today`, `public/js/today.mjs`, route `/p/<poll>/today`).
 - v0.10.1: poll addresses `/p/<name>-<id>` (no creator); `ownerSlug` dropped on load.

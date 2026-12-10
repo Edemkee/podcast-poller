@@ -215,7 +215,7 @@ try {
       const cookie = (await context.cookies()).find((c) => c.name === "recnight_session");
       assert.ok(cookie && cookie.httpOnly && cookie.secure && cookie.sameSite === "Strict");
       const days = (cookie.expires * 1000 - Date.now()) / 864e5;
-      assert.ok(days > 9.9 && days <= 10, `kept for 10 days (${days.toFixed(2)})`);
+      assert.ok(days > 89.9 && days <= 90, `kept for 90 days (${days.toFixed(2)})`);
       assert.equal(await page.evaluate(() => JSON.stringify(localStorage)), "{}");
       await page.getByRole("heading", { name: "Your polls" }).waitFor();
       assert.equal(await page.title(), "Your polls");
