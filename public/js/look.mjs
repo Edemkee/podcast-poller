@@ -68,3 +68,44 @@ export function colorPicker(state, { onChange = () => {} } = {}) {
   draw();
   return box;
 }
+
+// A hand-picked set of emoji for the tab icon; any other emoji can be pasted too.
+export const EMOJI = [
+  ["🎲", "Die"], ["♟️", "Chess pawn"], ["🃏", "Joker"], ["🧩", "Puzzle piece"], ["🎮", "Game controller"], ["🎯", "Bullseye"],
+  ["🎙️", "Microphone"], ["🎧", "Headphones"], ["🎬", "Clapper board"], ["🍿", "Popcorn"], ["🎵", "Music note"], ["🎸", "Guitar"],
+  ["🎤", "Karaoke microphone"], ["📚", "Books"], ["🍕", "Pizza"], ["🍔", "Burger"], ["🌮", "Taco"], ["🍣", "Sushi"],
+  ["🍳", "Cooking"], ["🥘", "Shallow pan of food"], ["🍰", "Cake"], ["☕", "Coffee"], ["🍷", "Wine"], ["🍻", "Beers"],
+  ["🎉", "Party popper"], ["🎂", "Birthday cake"], ["⚽", "Football"], ["🏀", "Basketball"], ["🎾", "Tennis"], ["🏓", "Table tennis"],
+  ["🚴", "Cycling"], ["🏃", "Running"], ["🧘", "Yoga"], ["🏊", "Swimming"], ["⛺", "Tent"], ["🏔️", "Mountain"],
+  ["🏖️", "Beach"], ["🐔", "Chicken"], ["🐱", "Cat"], ["🐶", "Dog"], ["🔥", "Fire"], ["🌟", "Star"],
+  ["❤️", "Heart"], ["💬", "Speech bubble"], ["📅", "Calendar"], ["✅", "Check mark"],
+];
+
+// state: { icon } (one emoji, or null for the site's own icon) is changed in place.
+export function iconPicker(state, { onChange = () => {} } = {}) {
+  const box = h("div", { class: "field icon-picker" });
+  const own = h("input", { type: "text", id: "iconOwn", maxlength: 16, autocomplete: "off",
+    "aria-label": "Or paste any emoji", value: state.icon && !EMOJI.some(([e]) => e === state.icon) ? state.icon : "" });
+  own.addEventListener("input", () => {
+    const v = own.value.trim();
+    if (!v) return;
+    state.icon = v;
+    draw(false);
+    onChange();
+  });
+  function draw(clearOwn = true) {
+    if (clearOwn && EMOJI.some(([e]) => e === state.icon)) own.value = "";
+    const choose = (icon) => () => { state.icon = icon; draw(); onChange(); };
+    fill(box,
+      h("span", {}, "Tab icon"),
+      h("div", { class: "emoji-grid", role: "radiogroup", "aria-label": "Tab icon" },
+        h("button", { type: "button", role: "radio", class: "emoji none", "aria-checked": String(!state.icon), "aria-label": "The site's own icon", onclick: choose(null) }, "●"),
+        ...EMOJI.map(([e, name]) => h("button", {
+          type: "button", role: "radio", class: "emoji", "aria-checked": String(state.icon === e), "aria-label": name, title: name, onclick: choose(e),
+        }, e))),
+      h("label", { class: "inline own-emoji" }, h("span", {}, "Or paste any emoji:"), own),
+      h("p", { class: "hint" }, "Shown in the browser tab for this poll and its today page."));
+  }
+  draw();
+  return box;
+}

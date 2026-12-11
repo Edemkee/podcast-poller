@@ -492,6 +492,11 @@ try {
     page.on("dialog", (d) => d.accept());
     try {
       await signIn(page, url, ADMIN_ID, "Edem");
+      // Two polls to copy people from.
+      const crew = await post(page, { action: "createPoll", name: "Crew", cadence: 1, dates: ["2026-11-12"] });
+      await post(page, { action: "allow", pollId: crew.json.pollId, emails: "amy@example.com ben@example.com" });
+      const crew2 = await post(page, { action: "createPoll", name: "Crew two", cadence: 1, dates: ["2026-11-12"] });
+      await post(page, { action: "allow", pollId: crew2.json.pollId, emails: "cal@example.com dee@example.com" });
       await page.goto(url + "/new");
       await page.locator("#pollNameInput").fill("Picnic");
       await page.locator('.cal-day[data-date="2026-11-13"]').click();
@@ -516,6 +521,12 @@ try {
       await page.getByLabel("Start time to add").selectOption("10:30");
       await page.getByRole("button", { name: "Add time" }).click();
       await page.getByRole("radio", { name: "Green" }).click();
+      // The tab icon (under the colour) and people copied from Crew, all at once.
+      await page.getByRole("radio", { name: "Die" }).click();
+      assert.equal(await page.getByRole("radio", { name: "Die" }).getAttribute("aria-checked"), "true");
+      await page.locator("#copyFrom").selectOption({ label: "Crew" });
+      await page.locator("#copyAll").check();
+      assert.equal(await page.locator(".copy-list input:checked").count(), 2);
       await shot(page, "look-1-create");
       await page.getByRole("button", { name: "Create poll" }).click();
       await page.waitForURL(/\/p\/picnic-\w+$/);
@@ -529,7 +540,17 @@ try {
       assert.equal(await page.title(), "Picnic");
       const chips = await page.locator(".day").nth(0).locator(".chip").allInnerTexts();
       assert.deepEqual(chips, ["10:30", "20:00", "Other time"], "the poll's own times, then “Other time”");
-      ok("[desktop] creating a poll with its own start times (24-hour, half hours, 1–8) and a colour");
+      const iconHref = () => page.locator('link[rel="icon"]').getAttribute("href");
+      assert.match(await iconHref(), /^data:image\/png/, "the tab shows the poll's emoji");
+      assert.match(await page.locator(".members").innerText(), /amy@example\.com[\s\S]*ben@example\.com/, "Crew's people were copied");
+      // One by one, from Crew two.
+      await page.locator("#copyFrom").selectOption({ label: "Crew two" });
+      await page.getByRole("checkbox", { name: "Copy cal@example.com" }).check();
+      await page.getByRole("button", { name: "Add 1 selected" }).click();
+      await page.getByText("1 address copied. They can open this poll now, without signing in again.").waitFor();
+      assert.match(await page.locator(".members").innerText(), /cal@example\.com/);
+      assert.doesNotMatch(await page.locator(".members").innerText(), /dee@example\.com/);
+      ok("[desktop] creating a poll with its own start times (24-hour, half hours, 1–8), a colour, an emoji tab icon and people copied from another poll; more copied one by one later");
 
       // An answer at one of its times and one at another time: only the other one is highlighted.
       await page.locator(".day").nth(0).getByRole("button", { name: "10:30" }).click();
@@ -599,9 +620,19 @@ try {
       await page.locator("#todayOn").check();
       await page.locator("#todayText").fill("Lesz-e ma társas?");
       await page.locator("#todayLang").selectOption("hu");
+      await page.locator("#shareTitle").fill("Csirke, itt az idő!");
       await page.getByRole("button", { name: "Save settings" }).click();
       await page.getByText("Saved.", { exact: true }).waitFor();
       const todayUrl = await page.locator("#todayLink").getAttribute("href");
+      // What Messenger and the like read: the page's HTML, before any script runs, signed out.
+      const raw = (path) => fetch(url + path).then((r) => r.text());
+      const pollHtml = await raw(todayUrl.replace(/\/today$/, ""));
+      assert.match(pollHtml, /<title>Csirke, itt az idő!<\/title>/);
+      assert.match(pollHtml, /<meta property="og:title" content="Csirke, itt az idő!">/);
+      assert.match(pollHtml, /<link rel="icon" href="data:image\/svg\+xml,[^"]*%F0%9F%8E%B2/, "the die, before any script runs");
+      assert.doesNotMatch(pollHtml, /amy@example|Edem/, "nothing else about the poll");
+      assert.match(await raw(todayUrl), /<meta property="og:title" content="Lesz-e ma társas\?">/, "the today page: the question by default");
+      assert.match(await raw("/p/nothing-zzzzzz"), /<title>Polls<\/title>/, "unknown poll: the general title");
       assert.match(todayUrl, /^\/p\/picnic-\w+\/today$/);
       await page.goto(url + todayUrl);
       await page.locator("#todayAnswer").waitFor();

@@ -1,5 +1,14 @@
 # Changelog
 
+## v0.14.0 - 2026-12-11
+
+Minor: copying people between polls, an emoji tab icon, and link-preview titles.
+
+### Added
+- Copying people from another poll: "Copy people from" when creating a poll and under People, one by one or all at once. Admins can copy from any poll, owners only from polls they own. Anyone already signed in gets into the new poll straight away, without signing in again.
+- A tab icon per poll: one emoji, chosen from a set under the results colour or pasted. It shows in the browser tab of the poll and its today page.
+- Link-preview titles: what Messenger and the like show when a poll's link is pasted. Set under "Manage this poll" for the poll (default: its name) and for its today page (default: its question). Poll addresses are now served by a small function (`netlify/functions/page.mjs`) that writes the title and the icon into the page; nothing else about the poll goes into it.
+
 ## v0.13.0 - 2026-12-10
 
 Minor: people stay signed in.

@@ -13,6 +13,8 @@ flowchart LR
   subgraph Netlify
     static["Static hosting (public/)<br/>netlify.toml: page routes → index.html"]
     fn["Function /api/poll<br/>netlify/functions/poll.mjs"]
+    pagefn["Function /p/*<br/>netlify/functions/page.mjs<br/>(preview title, icon)"]
+    pagefn --> lib
     job["Scheduled function, every 15 min<br/>netlify/functions/notify.mjs"]
     lib["netlify/lib/blob-store.mjs<br/>store + settings"]
     core["API rules<br/>src/poll-core.mjs"]
@@ -46,6 +48,7 @@ flowchart LR
   mailgun["Mailgun HTTP API<br/>(sandbox domain)"]
 
   page -- "GET pages" --> static
+  page -- "GET /p/…" --> pagefn
   page -- "GET / POST JSON + cookie" --> fn
   page -- "sign-in button, ID token" --> gsi
   page -- "widget, token" --> widget
@@ -127,6 +130,7 @@ Cadence 0 is one-time; 1–4 repeat every N weeks, and round k is the first roun
 - v0.8.0: data model v2 (users, polls, rounds, invites) with migration; several polls with their own addresses; the page split into modules with routes; Mailgun (`src/mailer.mjs`, `src/emails.mjs`); the scheduled email job (`src/notify.mjs`, `netlify/functions/notify.mjs`); `netlify/lib/blob-store.mjs`; admin view; password and `attempts.json` removed.
 - v0.9.0: access lists per poll gate sign-in and every request; `settings.email` switch; 10-day sessions.
 - v0.10.0: per-poll `times`, `allDay` and `color`; `public/js/look.mjs`; "View as" (`as`).
+- v0.14.0: `netlify/functions/page.mjs` serves `/p/*` (title, og:title and emoji icon written in by `src/share.mjs`); `copyPeople`; `public/js/people.mjs`; poll `icon`, `shareTitle`.
 - v0.13.0: rolling 90-day sessions (`shouldRenew`).
 - v0.12.0: the today page also answers from a clear leading day (`timeOpen`); today page classes renamed `today-*`.
 - v0.11.0: the today page (`todayPage`, `view=today`, `public/js/today.mjs`, route `/p/<poll>/today`).

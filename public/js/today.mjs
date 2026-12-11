@@ -1,6 +1,6 @@
 // The poll's "today" page (/p/<poll>/today): its question, today's date, and a big yes or no
 // (green or red), in Hungarian or English. Yes means today is the poll's decided day.
-import { $, h, fill } from "./dom.mjs";
+import { $, h, fill, setTabIcon } from "./dom.mjs";
 import { view } from "./api.mjs";
 
 const WORDS = {
@@ -14,6 +14,7 @@ export function todayScreen(data, pollId) {
   function render() {
     const w = WORDS[v.lang] || WORDS.hu;
     document.title = v.text;
+    setTabIcon(v.icon);
     document.documentElement.lang = v.lang;
     const date = new Date(`${v.today}T12:00:00Z`).toLocaleDateString(w.locale, { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" });
     fill($("screen"), h("div", { class: "today-view" },

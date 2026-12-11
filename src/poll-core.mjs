@@ -8,6 +8,7 @@
 // Anyone who owns a poll (and every admin) may create polls. Who may sign in at all is set by
 // each poll's access list of email addresses (see src/model.mjs); admins always may.
 import { createHash, randomBytes } from "node:crypto";
+import { cleanIcon, cleanShareTitle } from "./share.mjs";
 import { accountKey, clearedCookie, readSession, sessionCookie, shouldRenew } from "./session.mjs";
 import {
   ALL_DAY, COLORS, DEFAULT_TIMES, MAX_TIMES, isAllDay, isHalfHour, pollColor, pollTimes,
@@ -100,6 +101,8 @@ function cleanLook(body, { creating = false } = {}) {
     if (!times.length && !out.allDay) throw new Refusal(400, "Suggest at least one start time, or choose days only.");
     if (times.length) out.times = times;
   }
+  if (body.icon !== undefined) out.icon = cleanIcon(body.icon);
+  if (body.shareTitle !== undefined) out.shareTitle = cleanShareTitle(body.shareTitle);
   if (body.color !== undefined || creating) {
     const color = body.color === undefined ? "red" : body.color;
     if (!COLORS.includes(color)) throw new Refusal(400, "Choose one of the colours.");
@@ -117,7 +120,7 @@ function cleanTodayPage(raw) {
   if (raw.enabled === true && !text) throw new Refusal(400, "Type the question for the today page.");
   if (text.length > 80) throw new Refusal(400, "Keep the question to 80 characters.");
   if (!TODAY_LANGS.includes(raw.lang)) throw new Refusal(400, "Choose Hungarian or English.");
-  return { enabled: raw.enabled === true, text, lang: raw.lang };
+  return { enabled: raw.enabled === true, text, lang: raw.lang, shareTitle: cleanShareTitle(raw.shareTitle) };
 }
 
 // Yes when today is a round's decided day, or (undecided) when every leading slot is today:
@@ -145,7 +148,7 @@ function todayView(p, today) {
     }
   }
   times = [...new Set(times.filter((t) => t !== ALL_DAY))].sort();
-  return { today, text: page.text, lang: page.lang, answer, timeOpen: answer && timeOpen, times: answer ? times : [], pollUrl: pollUrl(p), name: p.name };
+  return { today, text: page.text, lang: page.lang, icon: p.icon || null, answer, timeOpen: answer && timeOpen, times: answer ? times : [], pollUrl: pollUrl(p), name: p.name };
 }
 
 const cleanName = (name) => {
@@ -212,7 +215,8 @@ function pollView(data, p, me, realAdmin, today, opts, nowMs, as) {
     id: p.id, url: pollUrl(p), name: p.name, cadence: p.cadence,
     role: viewAs === "member" ? "member" : viewAs === "owner" ? "owner" : roleIn(p, me.key) || (admin ? "admin" : null),
     manage, past: isPast(p, today), expiresOn: expiresOn(p), rounds,
-    times: pollTimes(p), allDay, color: pollColor(p), viewAs, viewOptions,
+    times: pollTimes(p), allDay, color: pollColor(p), icon: p.icon || null, viewAs, viewOptions,
+    ...(manage ? { shareTitle: p.shareTitle || null } : {}),
     ...(manage ? { todayPage: todayPageOf(p) } : {}),
     // Everyone in the poll gets the link while the page is on.
     ...(todayPageOf(p).enabled ? { today: { url: `${pollUrl(p)}/today`, text: todayPageOf(p).text } } : {}),
@@ -278,6 +282,25 @@ function cleanEmails(raw) {
   if (bad) throw new Refusal(400, `“${bad}” does not look like an email address.`);
   return [...new Set(list)];
 }
+// Puts addresses from the poll `fromId` on p's list (all of them, or those named), keeping any
+// role p already gives them. Admins may copy from any poll, owners only from polls they own.
+function copyPeople(data, p, fromId, emails, role, me, admin) {
+  const from = data.polls[fromId];
+  if (!from || !canManage(from, me.key, admin)) throw new Refusal(404, "Choose one of your own polls to copy from.");
+  const wanted = emails === undefined || emails === "all" ? Object.keys(from.access) : cleanEmails(emails);
+  const missing = wanted.find((e) => !from.access[e]);
+  if (missing) throw new Refusal(400, `${missing} is not on “${from.name}”'s list.`);
+  const fresh = wanted.filter((e) => !p.access[e]);
+  if (Object.keys(p.access).length + fresh.length > MAX_ACCESS) throw new Refusal(400, `A poll can have up to ${MAX_ACCESS} addresses.`);
+  for (const e of fresh) {
+    p.access[e] = role;
+    // Someone already signed up joins at once: no new sign-in needed.
+    const u = userByEmail(data, e);
+    if (u) p.members[u.id] = role;
+  }
+  return fresh.length;
+}
+
 const ownerEntries = (p) => Object.values(p.access).filter((r) => r === "owner").length;
 
 // Returns { extra, outbox }: what to add to the answer, and emails to send once saved.
@@ -343,7 +366,9 @@ function apply(data, body, ctx) {
         members: { [me.key]: "owner" }, notify: body.notify === true, ...fin, ...look, rounds: {},
         access: data.users[me.key] && data.users[me.key].email ? { [data.users[me.key].email]: "owner" } : {},
       };
-      return { extra: { pollId: id, url: pollUrl(p) }, outbox };
+      // People copied from another poll the creator manages.
+      const copied = body.copyFrom ? copyPeople(data, p, body.copyFrom.pollId, body.copyFrom.emails, "member", me, admin) : 0;
+      return { extra: { pollId: id, url: pollUrl(p), copied }, outbox };
     }
 
     case "updatePoll": {
@@ -456,6 +481,14 @@ function apply(data, body, ctx) {
         if (u) p.members[u.id] = role;
       }
       return { extra: { added: fresh.length, updated: emails.length - fresh.length }, outbox };
+    }
+
+    case "copyPeople": {
+      // Addresses from another poll's list; both polls must be ones you manage.
+      const p = needPoll(data, body.pollId, me, admin);
+      needManage(p, me, admin);
+      const added = copyPeople(data, p, body.fromPollId, body.emails, body.role === "owner" ? "owner" : "member", me, admin);
+      return { extra: { added }, outbox };
     }
 
     case "disallow": {

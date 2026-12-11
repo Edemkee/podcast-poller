@@ -1,7 +1,8 @@
 // One poll: its rounds (this week and next for a weekly poll), the answer form, results,
 // answers, and for its owners the tools to decide, invite, remove, email and change it.
-import { $, h, fill, fmt, addDays, rangeLabel, cadenceLabel, timeNode, clock, note, smooth, WEEKDAYS } from "./dom.mjs";
-import { timesEditor, colorPicker } from "./look.mjs";
+import { $, h, fill, fmt, addDays, rangeLabel, cadenceLabel, timeNode, clock, note, smooth, setTabIcon, WEEKDAYS } from "./dom.mjs";
+import { timesEditor, colorPicker, iconPicker } from "./look.mjs";
+import { peopleCopier, copySources } from "./people.mjs";
 import { view, send, signedOut } from "./api.mjs";
 import { showAccount, placeHuman, problem } from "./chrome.mjs";
 import { createHuman } from "./human.mjs";
@@ -137,6 +138,7 @@ export function pollScreen(data) {
   function renderTitle() {
     document.title = P().name;
     $("screen").dataset.accent = P().color;
+    setTabIcon(P().icon);
     fill(els.title, h("p", { class: "kicker" }, [cadenceLabel(P().cadence), P().role === "owner" ? "You own this poll" : P().role === "admin" ? "Admin" : null].filter(Boolean).join(" · ")),
       h("h2", { class: "poll-name" }, P().name),
       P().today ? h("p", { class: "today-link" }, h("a", { href: P().today.url, id: "todayPageLink" }, `${P().today.text} →`)) : null);
@@ -366,11 +368,14 @@ export function pollScreen(data) {
     let fin = p.cadence
       ? (p.finalizeWeekly ? { ...p.finalizeWeekly } : null)
       : (p.finalizeAt ? { ...p.finalizeAt } : null);
-    const look = { allDay: p.allDay, times: [...p.times], color: p.color };
+    const look = { allDay: p.allDay, times: [...p.times], color: p.color, icon: p.icon };
     const timesBox = timesEditor(look);
     const colorBox = colorPicker(look, { onChange: () => { $("screen").dataset.accent = look.color; } });
     // The today page.
+    const iconBox = iconPicker(look, { onChange: () => setTabIcon(look.icon) });
+    const shareInput = h("input", { type: "text", id: "shareTitle", maxlength: 80, value: p.shareTitle || "", placeholder: p.name, "aria-label": "Link preview title" });
     const tp = p.todayPage || { enabled: false, text: "", lang: "hu" };
+    const tpShare = h("input", { type: "text", id: "todayShareTitle", maxlength: 80, value: tp.shareTitle || "", placeholder: tp.text || "The question", "aria-label": "Link preview title of the today page" });
     const tpOn = h("input", { type: "checkbox", id: "todayOn", checked: tp.enabled });
     const tpText = h("input", { type: "text", id: "todayText", maxlength: 80, value: tp.text, placeholder: "Lesz-e ma társas?", "aria-label": "Question on the today page" });
     const tpLang = h("select", { id: "todayLang", "aria-label": "Language of the answer" },
@@ -402,19 +407,24 @@ export function pollScreen(data) {
     const settings = h("form", { class: "panel", onsubmit: (e) => {
       e.preventDefault();
       manageAct({ action: "updatePoll", pollId, name: nameInput.value, notify: notifyBox.checked,
-        allDay: look.allDay, times: look.times, color: look.color,
-        todayPage: { enabled: tpOn.checked, text: tpText.value, lang: tpLang.value },
+        allDay: look.allDay, times: look.times, color: look.color, icon: look.icon, shareTitle: shareInput.value,
+        todayPage: { enabled: tpOn.checked, text: tpText.value, lang: tpLang.value, shareTitle: tpShare.value },
         ...(p.cadence ? { finalizeWeekly: fin } : { finalizeAt: fin }) }, "Saved.");
     } },
       h("h3", {}, "Settings"),
       h("label", { class: "field" }, h("span", {}, "Name"), nameInput),
       timesBox,
       colorBox,
+      iconBox,
+      h("label", { class: "field" }, h("span", {}, "Link preview title"), shareInput,
+        h("small", { class: "hint" }, "Shown when the poll's link is pasted into Messenger and the like. Empty: the poll's name. Anyone who has the link can see it.")),
       h("div", { class: "field today-settings" },
         h("span", {}, "Today page"),
         h("label", { class: "check" }, tpOn, " Show a page that answers whether the event is today"),
         h("label", { class: "field" }, h("span", {}, "Question"), tpText),
         h("label", { class: "field" }, h("span", {}, "Answer in"), tpLang),
+        h("label", { class: "field" }, h("span", {}, "Link preview title"), tpShare,
+          h("small", { class: "hint" }, "For the today page's link. Empty: the question.")),
         h("p", { class: "hint" }, "It says yes (green) on the day the poll has decided, otherwise no (red). Only people on this poll's list can open it: ",
           tp.enabled ? h("a", { href: todayHref, id: "todayLink" }, location.origin + todayHref) : `${location.origin + todayHref} (after saving).`)),
       h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in this poll"),
@@ -430,6 +440,16 @@ export function pollScreen(data) {
     const roleSel = h("select", { "aria-label": "Role for the new addresses" },
       h("option", { value: "member" }, "Member"), h("option", { value: "owner" }, "Owner"));
     const emailInput = h("input", { type: "email", placeholder: "name@example.com", "aria-label": "Email address to invite", autocomplete: "off" });
+    // Copy addresses from another poll you manage (admins: any poll).
+    const copyBox = h("div", { class: "copy-people" });
+    copySources(pollId).then(({ sources, myEmail }) => {
+      if (!sources.length) return;
+      fill(copyBox, peopleCopier(sources, {}, {
+        exclude: [myEmail, ...(p.people || []).map((m) => m.email).filter(Boolean)],
+        onCopy: (fromPollId, emails, role) => manageAct({ action: "copyPeople", pollId, fromPollId, emails, role },
+          (r) => `${r.added} ${r.added === 1 ? "address" : "addresses"} copied. They can open this poll now, without signing in again.`),
+      }));
+    }).catch(() => {});
     const members = h("div", { class: "panel" },
       h("h3", {}, "People"),
       h("p", { class: "hint" }, "Only these addresses can sign in to this poll, with the Google account for that address."),
@@ -445,6 +465,7 @@ export function pollScreen(data) {
             onclick: () => confirm(`Remove ${label(m)} from “${p.name}”? Their answers go too, and they cannot sign in to this poll until added again.`)
               && manageAct(m.email ? { action: "disallow", pollId, email: m.email } : { action: "removeMember", pollId, userId: m.userId },
                 `${label(m)} was removed.`) }, "Remove")))),
+      copyBox,
       h("form", { class: "allow", onsubmit: (e) => {
         e.preventDefault();
         manageAct({ action: "allow", pollId, emails: allowInput.value, role: roleSel.value },

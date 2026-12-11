@@ -7,11 +7,7 @@
 
 # Every page address (/p/<poll>, /invite/<token>, /new, /admin) is the same page;
 # js/main.mjs reads the address. Real files (styles, scripts) and /api/poll are not affected.
-[[redirects]]
-  from = "/p/*"
-  to = "/index.html"
-  status = 200
-
+# /p/* is served by netlify/functions/page.mjs, which writes the link-preview title in.
 [[redirects]]
   from = "/invite/*"
   to = "/index.html"
