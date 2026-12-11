@@ -6,6 +6,10 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-11 (v0.14.1)
+
+- **In apps' built-in browsers, the sign-in screen sends people to their own browser** (`inAppBrowser` in `public/js/signin.mjs`, by user agent: Messenger/Facebook, Instagram, WeChat, LINE, Snapchat, TikTok, LinkedIn, X, Android WebView). Google blocks sign-in there (its popup ends in "400. That's an error."), and no setting on our side changes that. Android gets an `intent://…;package=com.android.chrome` link; iPhone gets the menu steps; Google's button stays available behind "Try signing in here anyway". Reason: a user hit Google's 400 page from a Messenger link.
+
 ## 2026-12-11 (v0.14.0)
 
 - **Copying people between polls** (`copyPeople` action, `copyFrom` in `createPoll`, `copyPeople()` in `src/poll-core.mjs`; `public/js/people.mjs`): both polls must be ones you manage (`canManage`: admins any, owners their own); only addresses on the source's list; existing entries keep their role; someone already signed up joins at once (same session, nothing to redo). The copier never offers your own address. Reason: owner request.

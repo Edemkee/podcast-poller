@@ -5,6 +5,19 @@ import { view, send } from "./api.mjs";
 import { placeHuman, problem } from "./chrome.mjs";
 import { createHuman } from "./human.mjs";
 
+// Browsers built into apps (Messenger, Facebook, Instagram, …): Google refuses to sign anyone
+// in there (it shows "400. That's an error."), so the page sends people to their own browser.
+const IN_APP = [
+  [/FBAN|FBAV|FB_IAB|FBIOS|Messenger/i, "Messenger or Facebook"], [/Instagram/i, "Instagram"],
+  [/MicroMessenger/i, "WeChat"], [/\bLine\//i, "LINE"], [/Snapchat/i, "Snapchat"],
+  [/TikTok|musical_ly|BytedanceWebview/i, "TikTok"], [/LinkedInApp/i, "LinkedIn"], [/Twitter/i, "X"],
+  [/; wv\)/, "this app"],
+];
+export function inAppBrowser(ua = navigator.userAgent) {
+  const hit = IN_APP.find(([re]) => re.test(ua));
+  return hit ? { app: hit[1], android: /Android/i.test(ua) } : null;
+}
+
 const time = (iso) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 
 export async function signInScreen({ signin, invite }) {
@@ -37,10 +50,36 @@ export async function signInScreen({ signin, invite }) {
     : `This invite has expired. Ask ${inv.by} for a new one, or sign in if you are already in the poll.`;
 
   const gsi = h("div", { class: "gsi", id: "gsi" });
+  const inApp = inAppBrowser();
+  if (inApp) gsi.hidden = true;
+  // On Android, Chrome can be opened straight from here; elsewhere the app's menu does it.
+  const here = location.href;
+  const chrome = `intent://${location.host}${location.pathname}${location.search}#Intent;scheme=https;package=com.android.chrome;S.browser_fallback_url=${encodeURIComponent(here)};end`;
+  const copied = h("span", { class: "hint", role: "status" });
+  const escape = inApp ? h("div", { class: "in-app", id: "inApp" },
+    h("p", {}, h("b", {}, `Google doesn't allow signing in inside ${inApp.app}'s built-in browser. `),
+      "Open this page in your phone's browser (Chrome or Safari) and sign in there; you then stay signed in."),
+    inApp.android ? h("p", {}, h("a", { class: "btn primary", href: chrome, id: "openChrome" }, "Open in Chrome")) : null,
+    h("p", { class: "hint" }, inApp.android
+      ? "Or tap ⋮ at the top right and choose “Open in browser”."
+      : "Tap ⋯ (or the share icon) at the top or bottom right and choose “Open in browser” or “Open in Safari”."),
+    h("p", {}, h("button", { type: "button", class: "btn", onclick: async () => {
+      try {
+        await navigator.clipboard.writeText(here);
+        copied.textContent = " Copied. Paste it into your browser.";
+      } catch {
+        copied.textContent = ` Copy this address: ${here}`;
+      }
+    } }, "Copy the link"), copied),
+    h("p", { class: "hint" }, h("button", { type: "button", class: "linklike", id: "signInAnyway", onclick: (e) => {
+      gsi.hidden = false;
+      e.target.closest("p").remove();
+    } }, "Try signing in here anyway"))) : null;
   const status = h("div", { id: "gateStatus" });
   const section = h("section", { class: "gate", id: "gate" },
     h("h1", {}, inv ? `You're invited to “${inv.poll}”` : "Sign in"),
     h("p", { class: "lede" + (inviteProblem || (inv && !usable) ? " bad" : "") }, lede),
+    escape,
     gsi,
     status,
     h("p", { class: "privacy" },

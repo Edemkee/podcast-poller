@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.14.1 - 2026-12-11
+
+Patch: signing in from a link opened inside Messenger.
+
+### Fixed
+- Inside an app's built-in browser (Messenger, Facebook, Instagram and others), Google refuses to sign anyone in and shows "400. That's an error." The sign-in screen now recognises these browsers and, instead of Google's button, says to open the page in the phone's browser: an "Open in Chrome" button on Android, the menu steps on iPhone, and "Copy the link". "Try signing in here anyway" still shows Google's button.
+
 ## v0.14.0 - 2026-12-11
 
 Minor: copying people between polls, an emoji tab icon, and link-preview titles.

@@ -48,3 +48,4 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 42 | Copy people (one by one or all) from another poll you own (admins: any) when creating a poll or under People; no new sign-in needed | done | v0.14.0; owner request 2026-12-11 |
 | 43 | Emoji tab icon per poll | done | v0.14.0; owner request 2026-12-11; a hand-picked grid plus "paste any emoji", no library |
 | 44 | Link-preview titles for the poll and its today page | done | v0.14.0; owner request 2026-12-11 |
+| 45 | Messenger's built-in browser: send people to their own browser to sign in | done | v0.14.1; owner report 2026-12-11 |
