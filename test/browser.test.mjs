@@ -201,6 +201,7 @@ try {
       await page.getByRole("heading", { name: "Sign in" }).waitFor();
       assert.equal(await page.locator("footer > span").innerText(), `Version ${VERSION}`);
       assert.equal(await page.title(), "Sign in");
+      assert.equal(await page.locator("#inApp").count(), 0, "an ordinary browser: no in-app notice");
       assert.match(await page.locator(".privacy").innerText(), /Only your Google name and email address are used/);
       let res = await api(page);
       assert.equal(res.status, 401);
@@ -463,6 +464,40 @@ try {
     } finally {
       for (const c of extra) await c.close().catch(() => {});
       await context.close();
+      child.kill();
+    }
+  }
+
+  // Inside Messenger's built-in browser Google refuses to sign in, so the page sends people to
+  // their own browser instead of showing Google's button.
+  {
+    const { child, url } = await startServer(port++, "in-app");
+    const agents = {
+      android: "Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0 Mobile Safari/537.36 [FB_IAB/Orca-Android;FBAV/480.0.0.0;]",
+      iphone: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/MessengerForiOS;FBAV/480.0;FBBV/1]",
+    };
+    try {
+      for (const [kind, userAgent] of Object.entries(agents)) {
+        const context = await newContext({ viewport: { width: 375, height: 812 }, userAgent, hasTouch: true });
+        const page = await context.newPage();
+        await page.goto(url + "/p/board-games-abc123");
+        await page.locator("#inApp").waitFor();
+        assert.match(await page.locator("#inApp").innerText(), /Google doesn't allow signing in inside Messenger or Facebook's built-in browser/);
+        assert.equal(await page.locator("#gsi").isVisible(), false, "no Google button that would fail");
+        if (kind === "android") {
+          const href = await page.locator("#openChrome").getAttribute("href");
+          assert.equal(href.startsWith(`intent://${new URL(url).host}/p/board-games-abc123#Intent;scheme=https;package=com.android.chrome;`), true, href);
+        } else {
+          assert.equal(await page.locator("#openChrome").count(), 0, "iPhone: no Chrome button, the menu instead");
+          assert.match(await page.locator("#inApp").innerText(), /Open in Safari/);
+        }
+        await shot(page, `inapp-${kind}`);
+        await page.getByRole("button", { name: "Try signing in here anyway" }).click();
+        await page.locator("#gsi .fake-google").waitFor();
+        await context.close();
+      }
+      ok("[phone] inside Messenger's browser: a notice to open the page in the phone's browser (Chrome button on Android), Google's button only on request");
+    } finally {
       child.kill();
     }
   }
