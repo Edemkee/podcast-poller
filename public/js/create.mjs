@@ -2,7 +2,8 @@
 // ahead), an optional automatic decision, and emails on or off.
 import { $, h, fill, fmt, addDays, mondayOf, weekdayOf, clock, note, WEEKDAYS } from "./dom.mjs";
 import { send } from "./api.mjs";
-import { timesEditor, colorPicker, DEFAULT_TIMES } from "./look.mjs";
+import { timesEditor, colorPicker, iconPicker, DEFAULT_TIMES } from "./look.mjs";
+import { peopleCopier, copySources } from "./people.mjs";
 import { showAccount, hideHuman, problem } from "./chrome.mjs";
 
 const AHEAD = 90;
@@ -19,7 +20,12 @@ export function createScreen(data) {
   let cadence = 1;
   const picked = new Set();
   let fin = null;
-  const look = { allDay: false, times: [...DEFAULT_TIMES], color: "red" };
+  const look = { allDay: false, times: [...DEFAULT_TIMES], color: "red", icon: null, copy: null };
+  const copyBox = h("div", { class: "field copy-people" });
+  copySources(null).then(({ sources, myEmail }) => {
+    if (sources.length) fill(copyBox, h("span", {}, "People"), peopleCopier(sources, look, { exclude: [myEmail] }),
+      h("p", { class: "hint" }, "Optional. You can also add addresses on the poll's page afterwards."));
+  }).catch(() => {});
   let busy = false;
   let msg = { text: "", bad: false };
 
@@ -111,7 +117,8 @@ export function createScreen(data) {
     draw();
     try {
       const r = await send({ action: "createPoll", name, cadence, dates: [...picked].sort(), notify: notifyBox.checked,
-        allDay: look.allDay, times: look.times, color: look.color,
+        allDay: look.allDay, times: look.times, color: look.color, icon: look.icon,
+        ...(look.copy ? { copyFrom: look.copy } : {}),
         ...(cadence ? { finalizeWeekly: fin } : { finalizeAt: fin }) });
       location.href = r.url;
     } catch (err) {
@@ -126,6 +133,8 @@ export function createScreen(data) {
     h("div", { class: "field" }, h("span", {}, "Days"), hint, cal),
     timesEditor(look),
     colorPicker(look),
+    iconPicker(look),
+    copyBox,
     finBox,
     h("label", { class: "check" }, notifyBox, " Email reminders and updates to everyone in the poll"),
     emailReady ? null : h("p", { class: "hint" }, "Email is off for this site at the moment."),

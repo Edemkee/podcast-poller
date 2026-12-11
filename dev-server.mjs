@@ -16,6 +16,8 @@ import { runNotifications } from "./src/notify.mjs";
 import { turnstileVerifier, SITEVERIFY } from "./src/turnstile.mjs";
 import { googleVerifier, GOOGLE_JWKS } from "./src/google.mjs";
 import { mailgunMailer } from "./src/mailer.mjs";
+import { load } from "./src/model.mjs";
+import { pageMeta, renderPage } from "./src/share.mjs";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const dataFile = process.env.DATA_FILE || join(root, "data", "polls.json");
@@ -79,7 +81,15 @@ http
       res.writeHead(200, { "content-type": "application/json" });
       return res.end(JSON.stringify(result));
     }
-    // Files from public/; every other address (/p/…, /invite/…, /new, /admin) is the page.
+    // A poll's address: the page with its link-preview title and emoji, as on Netlify.
+    if (url.pathname.startsWith("/p/")) {
+      const html = await readFile(join(root, "public", "index.html"), "utf8");
+      const { data } = await store.read();
+      const meta = pageMeta(data ? load(data, { today: "", admins: [], nowIso: new Date().toISOString() }) : null, url.pathname);
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      return res.end(renderPage(html, meta));
+    }
+    // Files from public/; every other address (/invite/…, /new, /admin) is the page.
     let path = normalize(url.pathname === "/" ? "/index.html" : url.pathname);
     if (!extname(path)) path = "/index.html";
     try {

@@ -53,6 +53,20 @@ Tests:
   - v0.11.0: first release.
   - v0.12.0: a clear leading day counts; "Yes*" when its time is open.
 
+## Feature: Copying people between polls (minor)
+- Description: "Copy people from" when creating a poll and under People: pick a poll you manage (admins: any), tick addresses or all, then add them (as member or owner under People; as members when creating). Addresses already there keep their role. People already signed in get in at once.
+- Config: `copyPeople` action, `copyFrom` in `createPoll`; `public/js/people.mjs`.
+- Tests: core: creating with copied people, owners only from their own polls (404 otherwise), only addresses on the source's list, members cannot copy, admins copy all from any poll, existing entries kept, a signed-in person sees the new poll with the same session. browser: "All" when creating, one by one under People.
+- Changes:
+  - v0.14.0: first release.
+
+## Feature: Tab icon and link previews (minor)
+- Description: one emoji per poll as the browser tab's icon (grid of common ones, or paste any), on the poll and its today page. Link-preview titles for the poll (default its name) and its today page (default its question), written into the page's HTML by `netlify/functions/page.mjs` so Messenger and the like can read them.
+- Config: `icon`, `shareTitle`, `todayPage.shareTitle`; `src/share.mjs`; `EMOJI` in `public/js/look.mjs`.
+- Tests: core: one emoji only (flags, skin tones, families pass; text and two emoji fail), titles and defaults, escaping, unknown polls and switched-off today pages, members cannot change them, members get the icon. browser: choosing the die, the tab icon becomes a PNG of it, the raw HTML (signed out, no scripts) carries the title, og:title and the emoji icon and nothing else of the poll; the today page's default title. Not covered: Netlify's own routing of `/p/*` to the function.
+- Changes:
+  - v0.14.0: first release.
+
 ## Feature: View as (minor)
 - Description: on a poll's page, admins can view it as Admin, Owner or Member, owners as Owner or Member. The server returns the poll as that role sees it; what they may do is unchanged. Kept in the address (`?as=`).
 - Tests: core: options per role, a member view hides owner data and editing, an owner cannot view as admin, actions still allowed. browser: Member view hides owner tools and the Admin link, survives a reload, back to Admin.

@@ -6,6 +6,12 @@ dev-workflow skill; read `PLAN.md` and `CHANGELOG.md` alongside this file.
 
 Newest decisions first. Each entry: date, decision, reason.
 
+## 2026-12-11 (v0.14.0)
+
+- **Copying people between polls** (`copyPeople` action, `copyFrom` in `createPoll`, `copyPeople()` in `src/poll-core.mjs`; `public/js/people.mjs`): both polls must be ones you manage (`canManage`: admins any, owners their own); only addresses on the source's list; existing entries keep their role; someone already signed up joins at once (same session, nothing to redo). The copier never offers your own address. Reason: owner request.
+- **Tab icon: one emoji per poll** (`icon`, `cleanIcon` in `src/share.mjs`: one grapheme with an emoji code point), from a hand-picked grid (`EMOJI` in `public/js/look.mjs`) or pasted; no emoji library, so no new dependency or build step. Drawn to a PNG in the page (`setTabIcon`), SVG in the server-written HTML. Reason: owner request.
+- **Link-preview titles are written into the HTML by a function.** Messenger and the like read the page without running scripts, so `/p/*` is served by `netlify/functions/page.mjs` (replacing the `/p/*` redirect): it fetches `/index.html` from the site (kept 5 minutes), reads the data and writes `<title>`, `og:title`, `twitter:title` and the emoji icon (`pageMeta`, `renderPage` in `src/share.mjs`). Titles: `shareTitle` (else the poll's name); the today page's `todayPage.shareTitle` (else its question); unknown polls and switched-off today pages keep the general page. Only that title and the icon are public, to anyone with the link. Each visit to a poll address is one function call. Reason: owner request (their sample showed a title instead of a bare address).
+
 ## 2026-12-10 (v0.13.0)
 
 - **Sessions roll: 90 days, renewed on a visit at most once a day** (`SESSION_DAYS` 90, `RENEW_AFTER_DAYS` 1, `shouldRenew` in `src/session.mjs`; the renewed cookie is sent with any signed-in response). Nothing more is stored on the server. Deploys never sign anyone out; only a new `SESSION_SECRET`, "Sign out", a new site address (cookies belong to one address), a deleted user or being off every list does. Reason: owner request; people were annoyed at signing in again after the fixed 10 days, and after the address change.

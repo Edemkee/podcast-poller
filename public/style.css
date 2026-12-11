@@ -484,3 +484,17 @@ body.today-page .top, body.today-page .foot { display: none; }
 .today-answer .star { font-size: 0.5em; vertical-align: top; margin-left: 0.04em; }
 .today-note { margin: clamp(20px, 4vh, 40px) 0 0; color: var(--muted); font-size: clamp(1rem, 2vw, 1.25rem); }
 .today-note a { color: inherit; }
+
+/* v0.14: tab icon and copying people */
+.emoji-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); gap: 4px; max-width: 480px; margin: 4px 0 8px; }
+.emoji-grid .emoji { height: 40px; border-radius: 10px; border: 1.5px solid transparent; background: var(--surface, transparent); font-size: 1.35rem; line-height: 1; cursor: pointer; }
+.emoji-grid .emoji[aria-checked="true"] { border-color: var(--ink); }
+.emoji-grid .emoji.none { font-size: 1rem; color: var(--lead); }
+.own-emoji input { width: 5em; font-size: 1.2rem; text-align: center; }
+.copier .copy-list { list-style: none; margin: 4px 0 8px; padding: 0; max-height: 240px; overflow: auto; }
+.copier .copy-list li { padding: 2px 0; }
+.copy-people { margin: 12px 0; }
+.copier .check { margin: 0; min-height: 0; }
+.copier .copy-list li { padding: 3px 0; }
+.copier .select-all { margin: 6px 0 2px; }
+.own-emoji { display: inline-flex; align-items: center; gap: 8px; }

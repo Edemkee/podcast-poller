@@ -9,6 +9,7 @@ import { accountKey, readSession, sessionCookie, shouldRenew, COOKIE, SESSION_DA
 import { zonedToUtc, daysBetween, isDate, weekdayOf } from "../src/time.mjs";
 import { currentRound, roundDates, slugify } from "../src/model.mjs";
 import { TEMPLATE_NAMES, templates } from "../src/emails.mjs";
+import { cleanIcon, pageMeta, renderPage } from "../src/share.mjs";
 
 function memoryStore(initial = null) {
   let data = initial, version = 0, failNext = 0;
@@ -582,6 +583,81 @@ ok("admin: sees all users, assigns and removes roles, sends every template as a 
   assert.deepEqual([r.json.answer, r.json.timeOpen, r.json.times], [true, false, ["20:00"]], "decided for today: yes, at 20:00");
   ok("the today page: set by the owner (question, Hungarian or English); yes on the decided day or a clear leading day (time open if several leading times), for the poll's people only");
   ok("start times: 1–8 on the hour or half hour (default 19:00 and 20:00) or days only, kept when switching; results colour; admins and owners view as a lower role without losing it");
+}
+
+// ---------- tab icon, link previews, copying people between polls ----------
+{
+  for (const ok_ of ["🎲", "♟️", "👍🏽", "🇭🇺", "👨‍👩‍👧", " 🍕 "]) assert.equal(cleanIcon(ok_), ok_.trim(), ok_);
+  for (const bad of ["a", "ab", "🎲🎲", "1", "🎲x", 5]) assert.throws(() => cleanIcon(bad), /one emoji/, String(bad));
+  assert.equal(cleanIcon(null), null);
+
+  const store = memoryStore();
+  const boss = await as(store, at(T0), ADMIN, "Edem");
+  r = await post(store, boss, { action: "createPoll", name: "Board <games>", cadence: 1, dates: ["2026-12-10"], icon: "🎲" });
+  const games = r.json.pollId;
+  r = await post(store, boss, { action: "createPoll", name: "Other", cadence: 1, dates: ["2026-12-10"], icon: "🎲🎲" });
+  assert.equal(r.status, 400, "one emoji only");
+  await allow(store, boss, games, "ann@example.com bob@example.com cid@example.com");
+  await as(store, at(T0), "ann", "Ann");
+  await post(store, boss, { action: "setRole", pollId: games, userId: key("ann"), role: "owner" });
+  const ann = await as(store, at(T0), "ann", "Ann");
+  const bob = await as(store, at(T0), "bob", "Bob");
+
+  // Link previews: the poll's name by default, else its own title; the today page's question
+  // by default, else its own title; escaped; nothing for unknown polls or a switched-off page.
+  const data = () => store.peek();
+  const url = `/p/board-games-${games}`;
+  assert.deepEqual(pageMeta(data(), url), { title: "Board <games>", icon: "🎲" });
+  assert.deepEqual(pageMeta(data(), `/p/edem/board-games-${games}`), { title: "Board <games>", icon: "🎲" }, "older addresses too");
+  assert.equal(pageMeta(data(), `${url}/today`), null, "today page off");
+  assert.equal(pageMeta(data(), "/p/nothing-zzzzzz"), null);
+  assert.equal(pageMeta(data(), "/admin"), null);
+  r = await post(store, ann, { action: "updatePoll", pollId: games, shareTitle: "  Csirke, itt az idő! ", icon: "🐔",
+    todayPage: { enabled: true, text: "Lesz-e ma társas?", lang: "hu" } });
+  assert.equal(r.status, 200, r.json.error);
+  assert.deepEqual(pageMeta(data(), url), { title: "Csirke, itt az idő!", icon: "🐔" });
+  assert.deepEqual(pageMeta(data(), `${url}/today`), { title: "Lesz-e ma társas?", icon: "🐔" }, "the question by default");
+  await post(store, ann, { action: "updatePoll", pollId: games, todayPage: { enabled: true, text: "Lesz-e ma társas?", lang: "hu", shareTitle: "Ma?" } });
+  assert.deepEqual(pageMeta(data(), `${url}/today`), { title: "Ma?", icon: "🐔" });
+  r = await post(store, bob, { action: "updatePoll", pollId: games, shareTitle: "x" });
+  assert.equal(r.status, 403, "members cannot change it");
+  r = await post(store, ann, { action: "updatePoll", pollId: games, shareTitle: "x".repeat(81) });
+  assert.equal(r.status, 400);
+  const html = renderPage('<head><title>Polls</title>\n<link rel="icon" href="data:x"></head>', { title: 'A "b" <c> & d', icon: "🐔" });
+  assert.match(html, /<title>A &quot;b&quot; &lt;c&gt; &amp; d<\/title>/);
+  assert.match(html, /<meta property="og:title" content="A &quot;b&quot; &lt;c&gt; &amp; d">/);
+  assert.match(html, /<link rel="icon" href="data:image\/svg\+xml,[^"]*%F0%9F%90%94/);
+  assert.equal(renderPage("<title>Polls</title>", null), "<title>Polls</title>");
+  r = await get(store, bob, { view: "poll", id: games });
+  assert.deepEqual([r.json.poll.icon, r.json.poll.shareTitle], ["🐔", undefined], "members get the icon, not the settings");
+  r = await get(store, bob, { view: "today", id: games });
+  assert.equal(r.json.icon, "🐔");
+
+  // Copying people: owners only from polls they own, admins from any; Bob, already signed in,
+  // sees the new poll at once with the same session.
+  r = await post(store, boss, { action: "createPoll", name: "Admin's own", cadence: 1, dates: ["2026-12-10"] });
+  const adminsOwn = r.json.pollId;
+  await allow(store, boss, adminsOwn, "dan@example.com");
+  r = await post(store, ann, { action: "createPoll", name: "Ann's", cadence: 1, dates: ["2026-12-11"],
+    copyFrom: { pollId: games, emails: ["bob@example.com", "CID@example.com"] } });
+  assert.equal(r.status, 200, r.json.error);
+  const anns = r.json.pollId;
+  assert.equal(r.json.copied, 2);
+  assert.deepEqual(store.peek().polls[anns].access, { "ann@example.com": "owner", "bob@example.com": "member", "cid@example.com": "member" });
+  r = await get(store, bob);
+  assert.deepEqual(r.json.polls.map((x) => x.name).sort(), ["Ann's", "Board <games>"], "no new sign-in needed");
+  r = await post(store, ann, { action: "copyPeople", pollId: anns, fromPollId: adminsOwn, emails: "all" });
+  assert.equal(r.status, 404, "an owner cannot copy from a poll they do not own");
+  r = await post(store, ann, { action: "copyPeople", pollId: anns, fromPollId: games, emails: ["zed@example.com"] });
+  assert.equal(r.status, 400, "only addresses on that poll's list"); assert.match(r.json.error, /zed@example\.com is not on/);
+  r = await post(store, bob, { action: "copyPeople", pollId: anns, fromPollId: games, emails: "all" });
+  assert.equal(r.status, 403, "members cannot copy");
+  r = await post(store, boss, { action: "copyPeople", pollId: anns, fromPollId: adminsOwn, emails: "all", role: "owner" });
+  assert.deepEqual([r.status, r.json.added], [200, 2], "admins copy from any poll, all at once (Dan, and Edem)");
+  assert.equal(store.peek().polls[anns].access["dan@example.com"], "owner");
+  r = await post(store, boss, { action: "copyPeople", pollId: anns, fromPollId: games, emails: "all" });
+  assert.deepEqual([r.json.added, store.peek().polls[anns].access["ann@example.com"]], [0, "owner"], "already there: kept as they were");
+  ok("tab icon (one emoji); link-preview titles for the poll and its today page (defaults, escaped, nothing private); copying people from your own polls (admins: any), one by one or all, and they get in without signing in again");
 }
 
 // ---------- emails on their own ----------

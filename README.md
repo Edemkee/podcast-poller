@@ -96,6 +96,15 @@ change, not a code change.
   that day), otherwise red "Nem"/"No", in Hungarian or English. The start time
   is shown after the date.
   Only people on the poll's list can open it.
+- **Copying people**: when creating a poll, or under People, "Copy people
+  from" another poll you own (the admin: any poll), ticking addresses one by
+  one or all at once. People already signed in see the new poll straight away.
+- **Tab icon and link previews**: under "Manage this poll", pick an emoji for
+  the browser tab, and the title shown when the poll's link (or its today
+  page's) is pasted into Messenger and the like. The defaults are the poll's
+  name and the today page's question. That title is visible to anyone with
+  the link. Messenger keeps a preview for a while, so a changed title can take
+  time to show there.
 - **View as**: on a poll's page, the admin can switch the view to Owner or
   Member, and an owner to Member, to see what they see. Only the view changes.
 - **Inviting** (only while email is on): on the poll's page, "Send invite"

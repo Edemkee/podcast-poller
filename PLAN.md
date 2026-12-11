@@ -45,3 +45,6 @@ States: `open`, `in progress`, `rejected`, `done`.
 | 39 | Fix: the current day's card stretched by the today page's styles | done | v0.12.0; owner report 2026-12-09 |
 | 40 | Today page: yes from a clear leading day too; "Yes*" with a note when its time is open | done | v0.12.0; owner request 2026-12-09 |
 | 41 | Rolling 90-day sign-ins, so regular users are not asked to sign in again | done | v0.13.0; owner request 2026-12-10 |
+| 42 | Copy people (one by one or all) from another poll you own (admins: any) when creating a poll or under People; no new sign-in needed | done | v0.14.0; owner request 2026-12-11 |
+| 43 | Emoji tab icon per poll | done | v0.14.0; owner request 2026-12-11; a hand-picked grid plus "paste any emoji", no library |
+| 44 | Link-preview titles for the poll and its today page | done | v0.14.0; owner request 2026-12-11 |

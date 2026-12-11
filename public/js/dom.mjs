@@ -60,3 +60,24 @@ export function clock(value, onchange, { disabled = false, label = "" } = {}) {
 
 export const note = (text, bad = false) => (text ? h("p", { class: "note" + (bad ? " bad" : ""), role: "status" }, text) : null);
 export const smooth = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+
+// The browser tab's icon: the poll's emoji, or the site's own icon (null). Drawn into a PNG,
+// which every browser shows; an SVG with the emoji as text is the fallback.
+const SITE_ICON = document.querySelector('link[rel="icon"]')?.getAttribute("href");
+export function setTabIcon(emoji) {
+  const link = document.querySelector('link[rel="icon"]');
+  if (!link) return;
+  if (!emoji) return link.setAttribute("href", SITE_ICON || "");
+  let href = "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><text y=".9em" font-size="90">${emoji}</text></svg>`);
+  try {
+    const c = document.createElement("canvas");
+    c.width = c.height = 64;
+    const g = c.getContext("2d");
+    g.font = "54px 'Apple Color Emoji','Segoe UI Emoji','Noto Color Emoji',sans-serif";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(emoji, 32, 36);
+    href = c.toDataURL("image/png");
+  } catch {}
+  link.setAttribute("href", href);
+}
